@@ -1,0 +1,40 @@
+# SchemaGuard 必需对象清单（M0 基线）
+# 语法：table:<name> | column:<table>.<column> | index:<name> | constraint:<name>
+#       partition-parent:<name> | pk:<table>:<col1,col2>
+# 新增迁移时同步追加；缺失即启动失败（方案 §3.14 第 2 条）。
+
+table:department
+table:app_user
+table:role
+table:role_permission
+table:user_role
+table:approval_delegate
+table:dict_item
+table:audit_log
+table:outbox_event
+
+index:uq_app_user_operator
+index:idx_app_user_dept_level
+index:idx_audit_log_actor
+
+constraint:uq_department_code
+constraint:uq_app_user_employee_no
+constraint:uq_app_user_phone
+constraint:uq_role_code
+constraint:uq_role_permission
+constraint:uq_dict_item_type_code
+constraint:ck_app_user_level
+constraint:ck_app_user_status
+constraint:ck_role_permission_scope
+constraint:ck_audit_log_result
+constraint:ck_department_code
+constraint:user_role_pkey
+
+partition-parent:audit_log
+pk:audit_log:id,created_at
+
+column:app_user.operator_id
+column:app_user.locked_until
+column:role_permission.field_policy
+column:audit_log.request_id
+column:outbox_event.published_at

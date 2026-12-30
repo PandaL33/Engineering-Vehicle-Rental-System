@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="hk.evr.infra.mapper.RolePermissionMapper">
+
+    <select id="selectByRoleId" resultType="hk.evr.infra.db.entity.RolePermissionRow">
+        SELECT id, role_id, perm_code, scope, field_policy::text AS field_policy,
+               created_at, created_by, updated_at, updated_by, version
+        FROM role_permission
+        WHERE role_id = #{roleId}
+        ORDER BY perm_code
+    </select>
+
+    <delete id="deleteByRoleId">
+        DELETE FROM role_permission WHERE role_id = #{roleId}
+    </delete>
+
+    <insert id="insertPermission">
+        INSERT INTO role_permission (id, role_id, perm_code, scope, field_policy, created_by, updated_by)
+        VALUES (#{p.id}, #{p.roleId}, #{p.permCode}, #{p.scope}, #{p.fieldPolicy}::jsonb, #{p.createdBy},
+                #{p.updatedBy})
+    </insert>
+
+    <select id="countByRoleId" resultType="long">
+        SELECT count(*) FROM role_permission WHERE role_id = #{roleId}
+    </select>
+</mapper>

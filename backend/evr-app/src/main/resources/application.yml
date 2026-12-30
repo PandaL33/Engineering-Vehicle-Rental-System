@@ -1,0 +1,77 @@
+spring:
+  application:
+    name: evr
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/evr?options=-c%20timezone%3DUTC}
+    username: ${DATABASE_USER:evr}
+    password: ${DATABASE_PASSWORD:evr}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      pool-name: evr-pool
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    placeholder-replacement: false
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+  mvc:
+    throw-exception-if-no-handler-found: true
+  web:
+    resources:
+      add-mappings: false
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/*.xml
+  type-aliases-package: hk.evr.infra.db.entity
+  configuration:
+    map-underscore-to-camel-case: true
+    cache-enabled: false
+    default-statement-timeout: 15
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+evr:
+  jwt:
+    secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
+    issuer: evr
+    access-ttl-seconds: ${JWT_ACCESS_TTL:1800}
+    refresh-ttl-seconds: ${JWT_REFRESH_TTL:604800}
+  security:
+    public-paths:
+      - /api/v1/auth/login
+      - /api/v1/auth/refresh
+      - /healthz
+      - /readyz
+      - /actuator
+      - /v3/api-docs
+      - /swagger-ui
+      - /error
+  schema-guard:
+    enabled: ${SCHEMA_GUARD_ENABLED:true}
+    location: schema-guard/required-objects.txt
+    schema: public
+
+logging:
+  level:
+    root: INFO
+    hk.evr: ${LOG_LEVEL_HK_EVR:INFO}
+    hk.evr.common.scope: ${LOG_LEVEL_SCOPE:INFO}

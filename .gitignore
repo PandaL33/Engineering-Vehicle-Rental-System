@@ -1,0 +1,24 @@
+# build
+target/
+dist/
+*.class
+
+# node
+node_modules/
+npm-debug.log*
+
+# ide
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# local env
+.env
+.env.local
+*.log
+logs/
+
+# test / tooling output
+frontend/dist/
+backend/**/target/

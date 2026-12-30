@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="hk.evr.infra.mapper.DepartmentMapper">
+
+    <select id="searchDepartments" resultType="hk.evr.infra.db.entity.DepartmentRow">
+        SELECT d.*
+        FROM department d
+        <where>
+            <if test="activeOnly">
+                AND d.is_active = true
+            </if>
+        </where>
+        ORDER BY d.sort, d.code
+    </select>
+
+    <select id="selectRawById" resultType="hk.evr.infra.db.entity.DepartmentRow">
+        SELECT * FROM department WHERE id = #{id}
+    </select>
+
+    <update id="updateDepartment">
+        UPDATE department
+        SET name = #{d.name},
+            name_en = #{d.nameEn},
+            parent_id = #{d.parentId},
+            sort = #{d.sort},
+            is_active = #{d.isActive},
+            updated_at = now(),
+            updated_by = #{d.updatedBy},
+            version = version + 1
+        WHERE id = #{d.id}
+          AND version = #{d.version}
+    </update>
+
+    <update id="updateActive">
+        UPDATE department
+        SET is_active = #{active},
+            updated_at = now(),
+            updated_by = #{updatedBy},
+            version = version + 1
+        WHERE id = #{id}
+    </update>
+
+    <select id="countActiveChildren" resultType="int">
+        SELECT count(*) FROM department WHERE parent_id = #{parentId} AND is_active = true
+    </select>
+
+    <select id="countUsers" resultType="int">
+        SELECT count(*) FROM app_user WHERE dept_id = #{deptId} AND status = 'ACTIVE'
+    </select>
+</mapper>

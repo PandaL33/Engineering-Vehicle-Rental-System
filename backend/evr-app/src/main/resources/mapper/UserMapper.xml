@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="hk.evr.infra.mapper.UserMapper">
+
+    <select id="selectByLogin" resultType="hk.evr.infra.db.entity.UserRow">
+        SELECT * FROM app_user
+        WHERE phone = #{login} OR employee_no = #{login}
+        LIMIT 1
+    </select>
+
+    <select id="selectRawById" resultType="hk.evr.infra.db.entity.UserRow">
+        SELECT * FROM app_user WHERE id = #{id}
+    </select>
+
+    <select id="searchUsers" resultType="hk.evr.infra.db.entity.UserRow">
+        SELECT u.*
+        FROM app_user u
+        <where>
+            <if test="deptId != null">
+                AND u.dept_id = #{deptId}
+            </if>
+            <if test="q != null and q != ''">
+                AND (u.name ILIKE '%' || #{q} || '%'
+                     OR u.employee_no ILIKE '%' || #{q} || '%'
+                     OR u.phone LIKE '%' || #{q} || '%')
+            </if>
+            <if test="status != null and status != ''">
+                AND u.status = #{status}
+            </if>
+            <if test="level != null and level != ''">
+                AND u.level = #{level}
+            </if>
+        </where>
+        ORDER BY u.created_at DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countUsers" resultType="long">
+        SELECT count(*)
+        FROM app_user u
+        <where>
+            <if test="deptId != null">
+                AND u.dept_id = #{deptId}
+            </if>
+            <if test="q != null and q != ''">
+                AND (u.name ILIKE '%' || #{q} || '%'
+                     OR u.employee_no ILIKE '%' || #{q} || '%'
+                     OR u.phone LIKE '%' || #{q} || '%')
+            </if>
+            <if test="status != null and status != ''">
+                AND u.status = #{status}
+            </if>
+            <if test="level != null and level != ''">
+                AND u.level = #{level}
+            </if>
+        </where>
+    </select>
+
+    <update id="updateUser">
+        UPDATE app_user
+        SET name = #{u.name},
+            phone = #{u.phone},
+            email = #{u.email},
+            dept_id = #{u.deptId},
+            position = #{u.position},
+            level = #{u.level},
+            status = #{u.status},
+            is_external = #{u.isExternal},
+            updated_at = now(),
+            updated_by = #{u.updatedBy},
+            version = version + 1
+        WHERE id = #{u.id}
+          AND version = #{u.version}
+    </update>
+
+    <update id="updatePassword">
+        UPDATE app_user
+        SET password_hash = #{passwordHash},
+            failed_login_count = 0,
+            locked_until = NULL,
+            updated_at = now(),
+            updated_by = #{updatedBy},
+            version = version + 1
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateLoginState">
+        UPDATE app_user
+        SET failed_login_count = #{failedCount},
+            locked_until = #{lockedUntil},
+            last_login_at = #{lastLoginAt},
+            updated_at = now()
+        WHERE id = #{id}
+    </update>
+</mapper>

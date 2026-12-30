@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="hk.evr.infra.mapper.RoleMapper">
+
+    <select id="searchRoles" resultType="hk.evr.infra.db.entity.RoleRow">
+        SELECT r.*
+        FROM role r
+        <where>
+            <if test="deptCode != null and deptCode != ''">
+                AND (r.dept_code IS NULL OR r.dept_code = #{deptCode})
+            </if>
+        </where>
+        ORDER BY r.dept_code NULLS FIRST, r.code
+    </select>
+
+    <select id="selectRawById" resultType="hk.evr.infra.db.entity.RoleRow">
+        SELECT * FROM role WHERE id = #{id}
+    </select>
+
+    <update id="updateRole">
+        UPDATE role
+        SET name = #{r.name},
+            updated_at = now(),
+            updated_by = #{r.updatedBy},
+            version = version + 1
+        WHERE id = #{r.id}
+          AND version = #{r.version}
+    </update>
+</mapper>

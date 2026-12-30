@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="hk.evr.infra.mapper.AuditLogMapper">
+
+    <insert id="insertAudit">
+        INSERT INTO audit_log (id, created_at, actor_id, actor_dept, action, object_type, object_id, result,
+                               request_id, ip, device, ua, extra)
+        VALUES (#{a.id}, now(), #{a.actorId}, #{a.actorDept}, #{a.action}, #{a.objectType}, #{a.objectId},
+                #{a.result}, #{a.requestId}, #{a.ip}, #{a.device}, #{a.ua}, COALESCE(#{a.extra}, '{}')::jsonb)
+    </insert>
+</mapper>
