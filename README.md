@@ -1,9 +1,18 @@
 # 工程車租賃管理系統（泵車租賃 / 混凝土泵送業務）
 
 香港泵車租賃公司的業務管理系統，替代「WhatsApp 群接單 + 共享 Excel 派工 + SAP 報價 + QuickBooks 收款」的分散流程。
-技术方案与需求以 `tech-design-v1.5.md`（§2 模块、§3 数据、§4 接口、§5 权限、§10 里程碑）与 `requirements.md` v1.2 为准。
+技术方案与需求以 `docs/tech-design-v1.5.md`（§2 模块、§3 数据、§4 接口、§5 权限、§10 里程碑）与 `docs/requirements.md` v1.2 为准。
 
 本仓库当前交付 **M0 地基 + M1 权限与组织**；后续里程碑（接单、派车、施工单、报价/Invoice/收款）按方案 §10 顺序推进。
+
+## 0. 文檔索引
+
+| 文檔 | 用途 |
+| --- | --- |
+| [docs/tech-design-v1.5.md](docs/tech-design-v1.5.md) | 技術方案 v1.5（已簽發）：模組/目錄、資料模型、接口、權限與數據隔離、里程碑與驗收錨點 |
+| [docs/requirements.md](docs/requirements.md) | 需求規格 v1.2：角色、流程、功能清單（F-xxxx）與非功能要求 |
+| [docs/decisions.md](docs/decisions.md) | 決策記錄：規則衝突裁決、假設（A-xx）、待確認事項 |
+| [docs/test-cases.md](docs/test-cases.md) | 測試用例：權限矩陣、流程、資料校驗（對應 §12） |
 
 ## 1. 技术栈与结构
 
@@ -167,8 +176,8 @@ cd backend && mvn -B -ntp verify
 
 | 文件 | 內容 |
 | --- | --- |
-| `exports/evr-m0-m1.bundle` | 全部分支與提交（`main`、`trae/agent-66d37dd4ac06c271`、`refs/remotes/origin/main`） |
-| `exports/evr-m0-m1-source.zip` | `main` 分支工作樹快照（僅源碼，不含 `target/`、`node_modules/`） |
+| `exports/evr-m0-m1-<commit>.bundle` | 全部分支與提交（`main`、`trae/agent-66d37dd4ac06c271`、`refs/remotes/origin/main`），`<commit>` 為該次導出的短提交號 |
+| `exports/evr-m0-m1-<commit>-source.zip` | `main` 分支工作樹快照（僅源碼，不含 `target/`、`node_modules/`） |
 
 ### 8.1 把 bundle 應用到本地倉庫（fetch + checkout）
 
