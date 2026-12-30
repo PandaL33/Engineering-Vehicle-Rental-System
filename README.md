@@ -160,3 +160,38 @@ cd backend && mvn -B -ntp verify
 ## 7. 下一步（M2 起）
 
 按方案 §10：客戶/地盤/訂單接單與報價 → 派車與衝突校驗 → 施工單移動端 → 多部門審批流 → Invoice/收款。所有新 Mapper 只需加 `@DataScope`，`StartupGuard` 會強制校驗，SchemaGuard 清單隨遷移追加即可。
+
+## 8. 離線交付包（bundle / 源碼 zip）
+
+本輪因沙箱無 GitHub 推送憑據，改以離線包交付，位於 `exports/`：
+
+| 文件 | 內容 |
+| --- | --- |
+| `exports/evr-m0-m1.bundle` | 全部分支與提交（`main`、`trae/agent-66d37dd4ac06c271`、`refs/remotes/origin/main`） |
+| `exports/evr-m0-m1-source.zip` | `main` 分支工作樹快照（僅源碼，不含 `target/`、`node_modules/`） |
+
+### 8.1 把 bundle 應用到本地倉庫（fetch + checkout）
+
+```bash
+cd /path/to/Engineering-Vehicle-Rental-System        # 你本地的同一個倉庫
+git bundle verify /path/to/evr-m0-m1.bundle          # 先校驗完整性
+git fetch /path/to/evr-m0-m1.bundle \
+  'refs/heads/*:refs/remotes/bundle/*'               # 取回全部分支到 bundle/* 遠端
+git checkout -b feature/m0-m1 bundle/trae/agent-66d37dd4ac06c271
+# 或者直接用 bundle 裡的 main：
+# git checkout -B main bundle/main
+```
+
+推送回 GitHub（在你本地有憑據的環境）：
+
+```bash
+git push origin feature/m0-m1        # 或 git push origin main
+```
+
+### 8.2 直接驗證包內容（可選）
+
+```bash
+git clone exports/evr-m0-m1.bundle /tmp/evr-check && cd /tmp/evr-check && git log --oneline -3
+cd backend && mvn -B -ntp verify     # 50 個用例
+```
+

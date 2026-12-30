@@ -22,3 +22,6 @@ logs/
 # test / tooling output
 frontend/dist/
 backend/**/target/
+
+# 離線交付包（不進版本庫）
+exports/
