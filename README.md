@@ -143,6 +143,8 @@ cd backend && mvn -B -ntp verify
 
 集成測試使用 **zonky embedded-postgres（PG16 二進制，Maven 依賴下載）**，因此 CI/本機都無需 Docker；生產與 CI 的目標版本仍是 PostgreSQL 16。
 
+本機實測（OpenJDK 11.0.33 / Maven 3.9.9）：`mvn -B -ntp verify` = **50 個用例全綠**（common 30 / infra 10 / app 10），前端 `lint` + `typecheck` + `build` 全通過。
+
 ## 6. 已知限制與偏差
 
 1. **註銷不撤銷 refresh**：當前無狀態，refresh 在 7 天內仍可用；Redis 黑名單待 M2 接 Redis 後實現（`docker-compose` 已備 redis）。
