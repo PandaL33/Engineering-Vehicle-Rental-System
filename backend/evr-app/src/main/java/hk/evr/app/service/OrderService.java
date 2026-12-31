@@ -20,6 +20,7 @@ import hk.evr.infra.db.entity.OrderStateTransitionRow;
 import hk.evr.infra.db.entity.PumpModelRow;
 import hk.evr.infra.db.entity.RentalOrderRow;
 import hk.evr.infra.db.entity.SiteRow;
+import hk.evr.infra.repository.ApprovalRepository;
 import hk.evr.infra.repository.DepartmentRepository;
 import hk.evr.infra.repository.DepartmentTaskRepository;
 import hk.evr.infra.repository.DispatchRepository;
@@ -49,6 +50,7 @@ public class OrderService {
     private final DepartmentRepository departmentRepository;
     private final DepartmentTaskRepository departmentTaskRepository;
     private final DispatchRepository dispatchRepository;
+    private final ApprovalRepository approvalRepository;
     private final BookingService bookingService;
     private final ShortageService shortageService;
     private final ObjectMapper objectMapper;
@@ -56,7 +58,8 @@ public class OrderService {
     public OrderService(OrderRepository orderRepository, CustomerService customerService, SiteService siteService,
                         PumpRepository pumpRepository, DepartmentRepository departmentRepository,
                         DepartmentTaskRepository departmentTaskRepository, DispatchRepository dispatchRepository,
-                        BookingService bookingService, ShortageService shortageService, ObjectMapper objectMapper) {
+                        ApprovalRepository approvalRepository, BookingService bookingService,
+                        ShortageService shortageService, ObjectMapper objectMapper) {
         this.orderRepository = orderRepository;
         this.customerService = customerService;
         this.siteService = siteService;
@@ -64,6 +67,7 @@ public class OrderService {
         this.departmentRepository = departmentRepository;
         this.departmentTaskRepository = departmentTaskRepository;
         this.dispatchRepository = dispatchRepository;
+        this.approvalRepository = approvalRepository;
         this.bookingService = bookingService;
         this.shortageService = shortageService;
         this.objectMapper = objectMapper;
@@ -85,7 +89,8 @@ public class OrderService {
         RentalOrderRow row = orderRepository.get(id);
         OrderDtos.OrderView view = toView(row, true);
         Map<UUID, Integer> assigned = new LinkedHashMap<>();
-        for (AssignmentRow a : dispatchRepository.byOrder(id)) {
+        // 派工歸屬 Operation：訂單詳情對四部門/財務可讀，可見性由訂單本身校驗，不再要求 dispatch:read
+        for (AssignmentRow a : dispatchRepository.systemByOrder(id)) {
             if (!"RELEASED".equals(a.getStatus()) && !"CANCELLED".equals(a.getStatus())) {
                 assigned.merge(a.getRequirementId(), 1, Integer::sum);
             }
@@ -136,9 +141,10 @@ public class OrderService {
         DepartmentRow ops = departmentRepository.findByCode("OPS");
         order.setOwnerDeptId(ops == null ? ctx.deptId() : ops.getId());
         RentalOrderRow created = orderRepository.create(order, ctx.userId());
-        orderRepository.addTransition(created.getId(), null, OrderStatus.OP_CONFIRMING, "CREATE", ctx.userId(),
+        orderRepository.addTransition(created.getId(), null, OrderStatus.OP_CONFIRMING, "T01", ctx.userId(),
                 ctx.deptCode(), "業務部錄入訂單", "{}", RequestContext.currentRequestId());
 
+        java.util.Set<LocalDate> shortageDates = new java.util.LinkedHashSet<>();
         int lineNo = 1;
         for (OrderDtos.RequirementInput in : req.getRequirements()) {
             PumpModelRow model = pumpRepository.model(UUID.fromString(in.getPumpModelId()));
@@ -160,7 +166,11 @@ public class OrderService {
             r.setRemark(in.getRemark());
             r.setStatus(OrderStatus.REQ_PENDING);
             orderRepository.addRequirement(r, ctx.userId());
-            shortageService.refresh(in.getWorkDate());
+            shortageDates.add(in.getWorkDate());
+        }
+        // 缺口重算按日期去重，避免同一单多需求行重复整日重算
+        for (LocalDate date : shortageDates) {
+            shortageService.refresh(date);
         }
         return get(created.getId());
     }
@@ -227,8 +237,9 @@ public class OrderService {
             r.setVersion(req.getVersion());
         }
         orderRepository.updateRequirement(r, ctx.userId());
-        orderRepository.addTransition(orderId, order.getStatus(), order.getStatus(), OrderAction.RESCHEDULE.action(),
-                ctx.userId(), ctx.deptCode(), "需求行改期：" + workDate, "{}", RequestContext.currentRequestId());
+        orderRepository.addTransition(orderId, order.getStatus(), order.getStatus(),
+                OrderAction.RESCHEDULE.transitionCode(), ctx.userId(), ctx.deptCode(), "需求行改期：" + workDate,
+                "{}", RequestContext.currentRequestId());
         shortageService.refresh(workDate);
         return get(orderId);
     }
@@ -262,8 +273,9 @@ public class OrderService {
         payload.put("callAt", req.getCallAt() == null ? null : req.getCallAt().toString());
         payload.put("supervisor", req.getSupervisor());
         payload.put("conclusion", req.getConclusion());
-        orderRepository.addTransition(id, row.getStatus(), OrderAction.CONFIRM_CALL.to(), "CONFIRM_CALL",
-                ctx.userId(), ctx.deptCode(), req.getReason(), toJson(payload), RequestContext.currentRequestId());
+        orderRepository.addTransition(id, row.getStatus(), OrderAction.CONFIRM_CALL.to(),
+                OrderAction.CONFIRM_CALL.transitionCode(), ctx.userId(), ctx.deptCode(), req.getReason(),
+                toJson(payload), RequestContext.currentRequestId());
         return get(id);
     }
 
@@ -281,13 +293,22 @@ public class OrderService {
             dispatchRepository.updateStatus(a.getId(), a.getStatus(), "RELEASED", ctx.userId());
             bookingService.releaseAssignment(a.getId());
         }
+        java.util.Set<LocalDate> shortageDates = new java.util.LinkedHashSet<>();
         for (OrderRequirementRow r : orderRepository.requirements(id)) {
             orderRepository.updateRequirementStatus(r.getId(), r.getStatus(), OrderStatus.REQ_CANCELLED);
+            shortageDates.add(r.getWorkDate());
         }
         departmentTaskRepository.cancelByOrder(id, ctx.userId());
+        approvalRepository.voidSubmitted(id, ctx.userId());
         orderRepository.cancel(id, row.getStatus(), req.getReason(), ctx.userName(), ctx.userId(), row.getVersion());
-        orderRepository.addTransition(id, row.getStatus(), OrderStatus.CANCELLED, "CANCEL", ctx.userId(),
+        // T19：S7 開工前取消；其餘狀態走 T07
+        String actionCode = OrderStatus.READY.equals(row.getStatus())
+                ? "T19" : OrderAction.CANCEL.transitionCode();
+        orderRepository.addTransition(id, row.getStatus(), OrderStatus.CANCELLED, actionCode, ctx.userId(),
                 ctx.deptCode(), req.getReason(), "{}", RequestContext.currentRequestId());
+        for (LocalDate date : shortageDates) {
+            shortageService.refresh(date);
+        }
         return get(id);
     }
 

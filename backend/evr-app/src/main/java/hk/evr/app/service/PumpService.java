@@ -171,7 +171,9 @@ public class PumpService {
         // 先建单再占位：占位冲突时整个事务回滚，工单不会残留（X-08）
         MaintenanceOrderRow created = pumpRepository.createMaintenance(row, ctx.userId());
         bookingService.holdForMaintenance(pump.getId(), range, created.getId(), ctx.userId());
-        if ("ACTIVE".equals(pump.getAdminStatus())) {
+        // V-01：只有已到计划开工时间的维修才立即锁车；未来维修仅占 booking，不能提前把车锁死
+        boolean started = !req.getPlannedStart().toInstant().isAfter(java.time.Instant.now());
+        if (started && "ACTIVE".equals(pump.getAdminStatus())) {
             pumpRepository.changeAdminStatus(pump.getId(), "ACTIVE", "MAINTENANCE_LOCK",
                     "維修工單 " + created.getMoNo(), "MAINTENANCE", created.getId(), ctx.userId());
         }

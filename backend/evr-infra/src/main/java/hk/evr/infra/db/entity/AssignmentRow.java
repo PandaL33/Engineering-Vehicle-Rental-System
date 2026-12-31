@@ -35,6 +35,8 @@ public class AssignmentRow {
     private UUID ownerDeptId;
     private Integer seqNo;
     private Boolean isRelay;
+    /** 实质变更计数（泵/機手/时段变更时 +1），用于 T17a 重提校验。 */
+    private Integer revision;
     private OffsetDateTime createdAt;
     private UUID createdBy;
     private OffsetDateTime updatedAt;

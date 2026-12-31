@@ -56,4 +56,26 @@ public interface BookingMapper {
             + " AND b.occupied && CAST(#{window} AS tstzrange)")
     int countOverlap(@Param("resourceType") String resourceType, @Param("resourceId") UUID resourceId,
                      @Param("window") String window);
+
+    /** 上一个占用所属地盤（M-04 转场缓冲：取"上一单地盤 → 本地盤"耗时）。 */
+    @Select("SELECT o.site_id FROM resource_booking b"
+            + " JOIN assignment a ON (a.pump_booking_id = b.id OR a.operator_booking_id = b.id)"
+            + " JOIN rental_order o ON o.id = a.order_id"
+            + " WHERE b.resource_type = #{resourceType} AND b.resource_id = #{resourceId}"
+            + " AND b.status <> 'RELEASED' AND upper(b.occupied) <= CAST(#{at} AS timestamptz)"
+            + " AND upper(b.occupied) >= CAST(#{at} AS timestamptz) - interval '24 hours'"
+            + " ORDER BY upper(b.occupied) DESC LIMIT 1")
+    UUID previousSiteId(@Param("resourceType") String resourceType, @Param("resourceId") UUID resourceId,
+                        @Param("at") String at);
+
+    /** 下一个占用所属地盤（转场缓冲：取"本地盤 → 下一单地盤"耗时）。 */
+    @Select("SELECT o.site_id FROM resource_booking b"
+            + " JOIN assignment a ON (a.pump_booking_id = b.id OR a.operator_booking_id = b.id)"
+            + " JOIN rental_order o ON o.id = a.order_id"
+            + " WHERE b.resource_type = #{resourceType} AND b.resource_id = #{resourceId}"
+            + " AND b.status <> 'RELEASED' AND lower(b.occupied) >= CAST(#{at} AS timestamptz)"
+            + " AND lower(b.occupied) <= CAST(#{at} AS timestamptz) + interval '24 hours'"
+            + " ORDER BY lower(b.occupied) ASC LIMIT 1")
+    UUID nextSiteId(@Param("resourceType") String resourceType, @Param("resourceId") UUID resourceId,
+                    @Param("at") String at);
 }

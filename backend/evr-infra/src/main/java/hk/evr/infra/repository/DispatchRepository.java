@@ -50,6 +50,20 @@ public class DispatchRepository {
         return assignmentMapper.byOrder(orderId);
     }
 
+    /** 内部（部门会签/订单详情）：可见性由订单先行校验。 */
+    public List<AssignmentRow> systemByOrder(UUID orderId) {
+        return assignmentMapper.systemByOrder(orderId);
+    }
+
+    public int revisionSum(UUID orderId) {
+        return assignmentMapper.revisionSum(orderId);
+    }
+
+    /** 需求行级排号锁，避免 max(seq_no)+1 并发撞唯一键。 */
+    public void lockRequirementSeq(UUID requirementId) {
+        assignmentMapper.lockRequirementSeq(requirementId);
+    }
+
     public List<AssignmentRow> byRequirement(UUID requirementId) {
         return assignmentMapper.byRequirement(requirementId);
     }
@@ -65,6 +79,7 @@ public class DispatchRepository {
     public AssignmentRow create(AssignmentRow row, UUID actor) {
         row.setId(UuidV7.generate());
         row.setVersion(0);
+        row.setRevision(row.getRevision() == null ? 1 : row.getRevision());
         row.setCreatedBy(actor);
         row.setUpdatedBy(actor);
         row.setAssignedBy(actor);
@@ -90,6 +105,11 @@ public class DispatchRepository {
 
     public void updateStatusBulk(UUID orderId, List<String> fromStatuses, String to, UUID actor) {
         assignmentMapper.updateStatusBulk(orderId, fromStatuses, to, actor);
+    }
+
+    /** 駁喉工人數變更屬派工實質變更（T17a），必須推進修訂號。 */
+    public void bumpRevision(UUID assignmentId, UUID actor) {
+        assignmentMapper.bumpRevision(assignmentId, actor);
     }
 
     // ---------------- resource_booking ----------------
@@ -123,6 +143,14 @@ public class DispatchRepository {
 
     public int countOverlap(String resourceType, UUID resourceId, String window) {
         return bookingMapper.countOverlap(resourceType, resourceId, window);
+    }
+
+    public UUID previousSiteId(String resourceType, UUID resourceId, String at) {
+        return bookingMapper.previousSiteId(resourceType, resourceId, at);
+    }
+
+    public UUID nextSiteId(String resourceType, UUID resourceId, String at) {
+        return bookingMapper.nextSiteId(resourceType, resourceId, at);
     }
 
     // ---------------- 駁喉工 ----------------

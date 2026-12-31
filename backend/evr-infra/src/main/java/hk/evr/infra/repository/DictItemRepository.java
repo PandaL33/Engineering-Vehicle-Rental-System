@@ -20,6 +20,11 @@ public class DictItemRepository {
         return mapper.selectByType(type, activeOnly);
     }
 
+    /** 内部计算（默认缓冲等）读取，不要求 org:read。 */
+    public List<DictItemRow> byTypeInternal(String type) {
+        return mapper.selectByTypeInternal(type);
+    }
+
     public boolean existsActiveCode(String type, String code) {
         return mapper.selectByType(type, true).stream().anyMatch(item -> item.getCode().equals(code));
     }

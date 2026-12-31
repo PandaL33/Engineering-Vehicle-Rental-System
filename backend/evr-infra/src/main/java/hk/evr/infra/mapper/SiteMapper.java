@@ -63,7 +63,7 @@ public interface SiteMapper {
             + " WHERE id = #{s.id} AND version = #{s.version}")
     int update(@Param("s") SiteRow row);
 
-    @DataScope(resource = Resource.SITE, perm = PermCode.SITE_READ)
+    @DataScope(resource = Resource.SITE, perm = PermCode.SITE_READ, alias = "s")
     @Select("SELECT b.* FROM site_operator_blacklist b JOIN site s ON s.id = b.site_id"
             + " WHERE b.site_id = #{siteId} AND b.released_at IS NULL ORDER BY b.added_at DESC")
     List<SiteBlacklistRow> activeBlacklist(@Param("siteId") UUID siteId);
@@ -84,4 +84,9 @@ public interface SiteMapper {
             + " updated_at = now(), updated_by = #{actor}, version = version + 1"
             + " WHERE id = #{id} AND released_at IS NULL")
     int releaseBlacklist(@Param("id") UUID id, @Param("actor") UUID actor);
+
+    /** 地盤转场耗时（M-04）：未配置返回 null，由默认缓冲兜底。 */
+    @NoDataScope("轉場矩陣為全局主數據，單條時長不承載業務明細")
+    @Select("SELECT minutes FROM site_transfer_matrix WHERE from_site_id = #{from} AND to_site_id = #{to}")
+    Integer transferMinutes(@Param("from") UUID fromSiteId, @Param("to") UUID toSiteId);
 }

@@ -3,9 +3,11 @@ package hk.evr.infra.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import hk.evr.common.rbac.PermCode;
 import hk.evr.common.scope.DataScope;
+import hk.evr.common.scope.NoDataScope;
 import hk.evr.common.scope.Resource;
 import hk.evr.infra.db.entity.DepartmentRow;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 import java.util.UUID;
@@ -26,6 +28,14 @@ public interface DepartmentMapper extends BaseMapper<DepartmentRow> {
     /** 写路径判定用：按主键取原始行（不注入 scope），由 ScopedRepository 区分 403 / 409。 */
     @hk.evr.common.scope.NoDataScope("ScopedRepository 写路径判定：先取原始行，再按 scope 决定 403 或 409")
     DepartmentRow selectRawById(@Param("id") UUID id);
+
+    /**
+     * 部門編碼 → 部門行：派工歸屬（OPS）、會簽目標部門（TOW/BLD/HOSE/WH）等路由元數據。
+     * 業務角色沒有 {@code org:read}，若走 scope 會把正常派工打成 403，故豁免（只回傳路由所需行）。
+     */
+    @NoDataScope("部門編碼為路由元數據，業務服務（派工歸屬/會簽部門）必須可解析")
+    @Select("SELECT * FROM department WHERE code = #{code} LIMIT 1")
+    DepartmentRow selectByCodeRaw(@Param("code") String code);
 
     @DataScope(resource = Resource.DEPARTMENT, perm = PermCode.ORG_MANAGE)
     int updateDepartment(@Param("d") DepartmentRow row);

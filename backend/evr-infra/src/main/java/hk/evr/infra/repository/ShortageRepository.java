@@ -32,6 +32,21 @@ public class ShortageRepository {
         rows.forEach(this::save);
     }
 
+    /** 缺口归零自愈：删除当日该型号告警。 */
+    public void deleteByDayAndModel(LocalDate workDate, UUID pumpModelId) {
+        mapper.deleteByDayAndModel(workDate, pumpModelId);
+    }
+
+    /** 当日已无需求的型号，告警一并清除。 */
+    public void deleteByDayExcept(LocalDate workDate, List<UUID> keepIds) {
+        mapper.deleteByDayExcept(workDate, keepIds);
+    }
+
+    /** 当日完全无缺口时清空告警。 */
+    public void deleteByDay(LocalDate workDate) {
+        mapper.deleteByDay(workDate);
+    }
+
     public List<ShortageAlertRow> pending(LocalDate from) {
         return mapper.pendingAlerts(from);
     }

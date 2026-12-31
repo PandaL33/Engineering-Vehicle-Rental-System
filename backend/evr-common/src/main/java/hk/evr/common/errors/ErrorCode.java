@@ -66,6 +66,10 @@ public enum ErrorCode {
             "駁喉工人數不足需求（X-07）"),
     BIZ_422_NOT_DEPT_OF_TASK(HttpStatus.UNPROCESSABLE_ENTITY, "BIZ_422_NOT_DEPT_OF_TASK",
             "該部門任務不屬於你的部門"),
+    BIZ_422_NO_ASSIGNMENT_CHANGE(HttpStatus.UNPROCESSABLE_ENTITY, "BIZ_422_NO_ASSIGNMENT_CHANGE",
+            "派工自駁回後無實質變更（T17a），不可原地重提"),
+    BIZ_422_CLIENT_BUFFER_FORBIDDEN(HttpStatus.UNPROCESSABLE_ENTITY, "BIZ_422_CLIENT_BUFFER_FORBIDDEN",
+            "緩衝時長由服務端計算，客戶端不得傳入"),
 
     // ---------- 系统 ----------
     SYS_500_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "SYS_500_INTERNAL", "系統暫時無法處理，請聯絡管理員"),

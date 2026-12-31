@@ -30,7 +30,7 @@ public interface PumpMapper {
             + " pm.chassis_height AS model_chassis_height"
             + " FROM pump p JOIN pump_model pm ON pm.id = p.model_id ";
 
-    @DataScope(resource = Resource.PUMP, perm = PermCode.PUMP_READ)
+    @DataScope(resource = Resource.PUMP, perm = PermCode.PUMP_READ, alias = "p")
     @Select(PUMP_WITH_MODEL + "WHERE p.id = #{id}")
     PumpRow selectScopedById(@Param("id") UUID id);
 

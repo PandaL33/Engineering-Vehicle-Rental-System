@@ -82,6 +82,14 @@ public class SiteRepository {
         return mapper.countActiveBlacklist(siteId, operatorId) > 0;
     }
 
+    /** 地盤转场耗时（分钟）；未配置返回 null。 */
+    public Integer transferMinutes(UUID fromSiteId, UUID toSiteId) {
+        if (fromSiteId == null || toSiteId == null || fromSiteId.equals(toSiteId)) {
+            return null;
+        }
+        return mapper.transferMinutes(fromSiteId, toSiteId);
+    }
+
     public SiteBlacklistRow addBlacklist(UUID siteId, UUID operatorId, String reason, UUID actor) {
         SiteBlacklistRow row = new SiteBlacklistRow();
         row.setId(UuidV7.generate());

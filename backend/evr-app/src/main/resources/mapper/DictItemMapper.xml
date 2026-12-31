@@ -11,4 +11,12 @@
         </if>
         ORDER BY i.sort, i.code
     </select>
+
+    <select id="selectByTypeInternal" resultType="hk.evr.infra.db.entity.DictItemRow">
+        SELECT i.*
+        FROM dict_item i
+        WHERE i.type = #{type}
+          AND i.is_active = true
+        ORDER BY i.sort, i.code
+    </select>
 </mapper>

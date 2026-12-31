@@ -227,6 +227,7 @@ public final class OrderDtos {
         private String pumpId;
         @NotBlank
         private String operatorId;
+        /** 保留欄位僅供拒絕：緩衝由服務端按轉場矩陣/字典計算，傳入即 422（M-04）。 */
         private Integer bufferBeforeMin;
         private Integer bufferAfterMin;
         private String overrideReason;
@@ -236,10 +237,26 @@ public final class OrderDtos {
     public static class AssignUpdateRequest {
         private String pumpId;
         private String operatorId;
+        /** 保留欄位僅供拒絕：緩衝由服務端計算，傳入即 422。 */
         private Integer bufferBeforeMin;
         private Integer bufferAfterMin;
         private String overrideReason;
         private Integer version;
+    }
+
+    @Data
+    public static class ResubmitRequest {
+        @NotBlank
+        private String summary;
+    }
+
+    @Data
+    public static class ResubmitResult {
+        private UUID orderId;
+        private String orderNo;
+        private String status;
+        private Integer roundNo;
+        private Integer revisionSum;
     }
 
     @Data

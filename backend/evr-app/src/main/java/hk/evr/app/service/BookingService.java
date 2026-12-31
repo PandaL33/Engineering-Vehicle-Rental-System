@@ -9,6 +9,7 @@ import hk.evr.infra.repository.DispatchRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,10 +19,13 @@ import java.util.UUID;
 /**
  * 资源占用的唯一写入口（方案 §3.10）。
  *
- * <p>并发安全靠数据库排他约束 {@code ex_booking_no_overlap}：先做一次预检给出可读的 409，
- * 再插入；若两个请求同时通过预检，后到者由 PG 抛 23P01，同样翻译成 409（不会静默覆盖）。
- * 因为 PG 事务一旦出错即中止，服务不再做"释放-重占"的 savepoint 重试：所有占用变更都在
- * 同一事务里，失败即整体回滚，旧占用随之恢复，语义与 savepoint 等价且更简单。
+ * <p>并发安全三层：
+ * <ol>
+ *   <li>预检给出可读的 409；</li>
+ *   <li>并发穿透时 PG 抛 {@code 23P01}：先 {@code ROLLBACK TO SAVEPOINT} 让事务恢复可用，
+ *       再回查占用来源，翻译成带明细的 409（否则回查会因事务已中止而抛 UncategorizedSQLException）；</li>
+ *   <li>{@code 40001/40P01}（序列化失败/死锁）由调用方按退避重试，见 {@code DispatchService#assign}。</li>
+ * </ol>
  */
 @Service
 public class BookingService {
@@ -48,15 +52,18 @@ public class BookingService {
         if (!conflicts.isEmpty()) {
             throw conflictError(label, conflicts, range);
         }
+        Object savepoint = TransactionAspectSupport.currentTransactionStatus().createSavepoint();
         try {
             ResourceBookingRow row = dispatchRepository.hold(type, resourceId, range.toPgRange(),
                     "ASSIGNMENT", assignmentId, "CONFIRMED", actor);
             return row.getId();
         } catch (DataIntegrityViolationException e) {
-            if (isExclusionViolation(e)) {
-                throw conflictError(label, dispatchRepository.conflicts(type, resourceId, range.toPgRange()), range);
+            if (!isExclusionViolation(e)) {
+                throw e;
             }
-            throw e;
+            // 事务已中止，必须先回到保存点，否则后续 SELECT 会抛 UncategorizedSQLException
+            TransactionAspectSupport.currentTransactionStatus().rollbackToSavepoint(savepoint);
+            throw conflictError(label, dispatchRepository.conflicts(type, resourceId, range.toPgRange()), range);
         }
     }
 
@@ -67,15 +74,17 @@ public class BookingService {
         if (!conflicts.isEmpty()) {
             throw conflictError("泵車", conflicts, range);
         }
+        Object savepoint = TransactionAspectSupport.currentTransactionStatus().createSavepoint();
         try {
             ResourceBookingRow row = dispatchRepository.hold("PUMP", pumpId, range.toPgRange(),
                     "MAINTENANCE", maintenanceId, "CONFIRMED", actor);
             return row.getId();
         } catch (DataIntegrityViolationException e) {
-            if (isExclusionViolation(e)) {
-                throw conflictError("泵車", dispatchRepository.conflicts("PUMP", pumpId, range.toPgRange()), range);
+            if (!isExclusionViolation(e)) {
+                throw e;
             }
-            throw e;
+            TransactionAspectSupport.currentTransactionStatus().rollbackToSavepoint(savepoint);
+            throw conflictError("泵車", dispatchRepository.conflicts("PUMP", pumpId, range.toPgRange()), range);
         }
     }
 

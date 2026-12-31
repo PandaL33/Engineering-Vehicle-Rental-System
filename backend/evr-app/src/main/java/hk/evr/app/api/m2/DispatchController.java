@@ -74,6 +74,15 @@ public class DispatchController {
                 .collect(java.util.stream.Collectors.toList()), RequestContext.currentRequestId());
     }
 
+    @PostMapping("/orders/{orderId}/resubmit")
+    @RequirePermission(PermCode.DISPATCH_ASSIGN)
+    @DataScope(resource = Resource.ORDER, perm = PermCode.DISPATCH_ASSIGN)
+    public Result<OrderDtos.ResubmitResult> resubmit(@PathVariable String orderId,
+                                                     @Valid @RequestBody OrderDtos.ResubmitRequest req) {
+        return Result.ok(dispatchService.resubmit(UUID.fromString(orderId), req),
+                RequestContext.currentRequestId());
+    }
+
     @PostMapping("/orders/{orderId}/approve")
     @RequirePermission(PermCode.DISPATCH_APPROVE)
     @DataScope(resource = Resource.ORDER, perm = PermCode.DISPATCH_APPROVE)

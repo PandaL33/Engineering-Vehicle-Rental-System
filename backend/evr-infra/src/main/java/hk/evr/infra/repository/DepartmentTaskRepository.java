@@ -50,8 +50,21 @@ public class DepartmentTaskRepository {
         return mapper.count(deptCode, status, orderId, workDate);
     }
 
-    public List<DepartmentTaskRow> byOrder(UUID orderId) {
-        return mapper.byOrder(orderId);
+    public List<DepartmentTaskRow> byOrderRound(UUID orderId, int roundNo) {
+        return mapper.byOrderRound(orderId, roundNo);
+    }
+
+    /** 部门成员视角：只返回本部门任务（TASK_READ DEPT）。 */
+    public List<DepartmentTaskRow> byOrderRoundScoped(UUID orderId, int roundNo) {
+        return mapper.byOrderRoundScoped(orderId, roundNo);
+    }
+
+    public int countPendingAll(UUID orderId, int roundNo) {
+        return mapper.countPendingAll(orderId, roundNo);
+    }
+
+    public int countAll(UUID orderId, int roundNo) {
+        return mapper.countAll(orderId, roundNo);
     }
 
     public DepartmentTaskRow upsert(DepartmentTaskRow row, UUID actor) {
@@ -84,19 +97,16 @@ public class DepartmentTaskRepository {
         return ok;
     }
 
-    public int voidPendingByOrder(UUID orderId, UUID actor) {
-        return mapper.voidPendingByOrder(orderId, actor);
+    public int voidPendingByOrder(UUID orderId, int roundNo, UUID actor) {
+        return mapper.voidPendingByOrder(orderId, roundNo, actor);
+    }
+
+    /** T17：本輪全部未終結任務（含已確認）作廢。 */
+    public int voidAllByOrderRound(UUID orderId, int roundNo, UUID actor) {
+        return mapper.voidAllByOrderRound(orderId, roundNo, actor);
     }
 
     public int cancelByOrder(UUID orderId, UUID actor) {
         return mapper.cancelByOrder(orderId, actor);
-    }
-
-    public int countPending(UUID orderId) {
-        return mapper.countPending(orderId);
-    }
-
-    public int countUnsettled(UUID orderId) {
-        return mapper.countUnsettled(orderId);
     }
 }

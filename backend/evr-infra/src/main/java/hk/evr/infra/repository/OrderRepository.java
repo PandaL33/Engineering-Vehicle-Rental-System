@@ -101,6 +101,11 @@ public class OrderRepository {
         }
     }
 
+    /** T17a 重提：reroute_count + 1（與 approval_instance.round_no 同步遞增）。 */
+    public void incrementReroute(UUID id, UUID actor) {
+        mapper.incrementReroute(id, actor);
+    }
+
     public List<OrderRequirementRow> requirements(UUID orderId) {
         get(orderId);
         return mapper.requirements(orderId);

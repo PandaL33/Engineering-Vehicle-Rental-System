@@ -26,7 +26,7 @@ public interface OrderMapper {
             + " FROM rental_order o JOIN customer c ON c.id = o.customer_id"
             + " JOIN site s ON s.id = o.site_id ";
 
-    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_READ)
+    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_READ, alias = "o")
     @Select(ORDER_VIEW + "WHERE o.id = #{id}")
     RentalOrderRow selectScopedById(@Param("id") UUID id);
 
@@ -80,32 +80,39 @@ public interface OrderMapper {
     int update(@Param("o") RentalOrderRow row);
 
     /** 状态 CAS：并发下只有一个请求成功（T09/T10 幂等基础）。 */
-    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_UPDATE)
+    /** 状态推进：可见性/状态机/权限由调用方先校验（§6.1），此处只做 CAS。 */
+    @NoDataScope("狀態 CAS 由服務層在已校驗訂單可見性與狀態機後調用")
     @Update("UPDATE rental_order SET status = #{to}, updated_at = now(), updated_by = #{actor},"
-            + " owner_dept_id = #{ownerDeptId}, version = version + 1"
+            + " owner_dept_id = #{ownerDeptId,jdbcType=OTHER}, version = version + 1"
             + " WHERE id = #{id} AND status = #{from} AND version = #{version}")
     int updateStatus(@Param("id") UUID id, @Param("from") String from, @Param("to") String to,
                      @Param("ownerDeptId") UUID ownerDeptId, @Param("actor") UUID actor,
                      @Param("version") int version);
 
-    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_CANCEL)
+    @NoDataScope("取消由服務層校驗 order:cancel 可見範圍與狀態機後調用")
     @Update("UPDATE rental_order SET status = 'CANCELLED', cancel_reason = #{reason}, cancel_by = #{actorName},"
             + " cancelled_at = now(), updated_at = now(), updated_by = #{actor}, version = version + 1"
             + " WHERE id = #{id} AND status = #{from} AND version = #{version}")
     int cancel(@Param("id") UUID id, @Param("from") String from, @Param("reason") String reason,
                @Param("actorName") String actorName, @Param("actor") UUID actor, @Param("version") int version);
 
-    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_READ)
+    /** T17a：重提輪次計數（AC-25 要求 reroute_count 與 round_no 同步 +1）。 */
+    @NoDataScope("重提計數由服務層在完成狀態機與可見性校驗後調用")
+    @Update("UPDATE rental_order SET reroute_count = reroute_count + 1, updated_at = now(),"
+            + " updated_by = #{actor}, version = version + 1 WHERE id = #{id}")
+    int incrementReroute(@Param("id") UUID id, @Param("actor") UUID actor);
+
+    @NoDataScope("流水由服務層在已完成權限校驗後寫入（append-only）")
     @Insert("INSERT INTO order_state_transition (id, order_id, from_status, to_status, action_code, actor_id,"
             + " actor_dept, reason, payload, request_id) VALUES (#{id}, #{orderId}, #{fromStatus}, #{toStatus},"
             + " #{actionCode}, #{actorId}, #{actorDept}, #{reason}, CAST(#{payload} AS jsonb), #{requestId})")
     int insertTransition(OrderStateTransitionRow row);
 
-    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_READ)
+    @NoDataScope("訂單可見性由服務層先行校驗，流水本身不再重複過濾")
     @Select("SELECT * FROM order_state_transition WHERE order_id = #{orderId} ORDER BY created_at")
     List<OrderStateTransitionRow> transitions(@Param("orderId") UUID orderId);
 
-    @DataScope(resource = Resource.ORDER_REQUIREMENT, perm = PermCode.ORDER_READ)
+    @DataScope(resource = Resource.ORDER_REQUIREMENT, perm = PermCode.ORDER_READ, alias = "r")
     @Select("SELECT r.*, pm.name AS pump_model_name FROM order_requirement r"
             + " JOIN pump_model pm ON pm.id = r.pump_model_id"
             + " WHERE r.order_id = #{orderId} ORDER BY r.line_no")
@@ -136,16 +143,16 @@ public interface OrderMapper {
             + " WHERE id = #{r.id} AND version = #{r.version}")
     int updateRequirement(@Param("r") OrderRequirementRow row);
 
-    @DataScope(resource = Resource.ORDER_REQUIREMENT, perm = PermCode.ORDER_READ)
+    @NoDataScope("需求行狀態由服務層按訂單可見性與派工結果推進")
     @Update("UPDATE order_requirement SET status = #{to}, updated_at = now(), version = version + 1"
             + " WHERE id = #{id} AND status = #{from}")
     int updateRequirementStatus(@Param("id") UUID id, @Param("from") String from, @Param("to") String to);
 
-    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_READ)
+    @DataScope(resource = Resource.ORDER_REQUIREMENT, perm = PermCode.ORDER_READ)
     @Select("SELECT count(*) FROM order_requirement WHERE order_id = #{orderId} AND status <> 'CANCELLED'")
     int countActiveRequirements(@Param("orderId") UUID orderId);
 
-    @DataScope(resource = Resource.ORDER, perm = PermCode.ORDER_READ)
+    @DataScope(resource = Resource.ORDER_REQUIREMENT, perm = PermCode.ORDER_READ)
     @Select("SELECT count(*) FROM order_requirement WHERE order_id = #{orderId} AND status = 'PENDING'")
     int countPendingRequirements(@Param("orderId") UUID orderId);
 }

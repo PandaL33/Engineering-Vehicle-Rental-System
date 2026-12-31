@@ -30,6 +30,8 @@ public class DepartmentTaskRow {
     private String rejectReason;
     private UUID deptId;
     private UUID ownerDeptId;
+    /** 审批轮次（AC-25）：重提后与旧轮任务分离。 */
+    private Integer roundNo;
     private OffsetDateTime createdAt;
     private UUID createdBy;
     private OffsetDateTime updatedAt;

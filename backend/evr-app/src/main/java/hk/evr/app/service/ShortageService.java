@@ -13,8 +13,14 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
-/** 泵車缺口（§3.12 / F-1701）：需求行 vs 当日可用台数，幂等落库并可直接查询。 */
+/**
+ * 泵車缺口（§3.12 / F-1701）：需求行 vs 当日可用台数，幂等落库并可直接查询。
+ *
+ * <p>告警必须能自愈：缺口归零（订单取消/改期/补车）后删除当日该型号的旧记录，
+ * 否则运营会看到已不存在的缺口（复审重要项）。
+ */
 @Service
 public class ShortageService {
 
@@ -24,18 +30,33 @@ public class ShortageService {
         this.shortageRepository = shortageRepository;
     }
 
-    /** 重算某香港日的缺口（订单录入/改期/派工后调用，幂等）。 */
+    /** 重算某香港日的缺口（订单录入/改期/派工后调用，幂等且可自愈）。 */
     @Transactional
     public void refresh(LocalDate workDate) {
-        for (ShortageAlertRow row : shortageRepository.computeGap(workDate, dayRange(workDate))) {
+        List<ShortageAlertRow> computed = shortageRepository.computeGap(workDate, dayRange(workDate));
+        List<UUID> keepModelIds = new ArrayList<>();
+        for (ShortageAlertRow row : computed) {
             int gap = row.getDemandQty() - row.getAvailQty();
             row.setWorkDate(workDate);
             row.setGap(gap);
-            row.setLevel(gap > 1 ? "HIGH" : "NORMAL");
+            row.setLevel(levelOf(workDate, gap));
             if (gap > 0) {
                 shortageRepository.save(row);
+                keepModelIds.add(row.getPumpModelId());
+            } else {
+                shortageRepository.deleteByDayAndModel(workDate, row.getPumpModelId());
             }
         }
+        if (keepModelIds.isEmpty()) {
+            shortageRepository.deleteByDay(workDate);
+        } else {
+            shortageRepository.deleteByDayExcept(workDate, keepModelIds);
+        }
+    }
+
+    /** A-05：缺口 ≥1 即告警；次日作业 → HIGH，其余 → NORMAL。 */
+    private String levelOf(LocalDate workDate, int gap) {
+        return gap > 0 && workDate.equals(LocalDate.now(OccupiedRange.HONG_KONG).plusDays(1)) ? "HIGH" : "NORMAL";
     }
 
     public List<OrderDtos.ShortageView> pending() {
