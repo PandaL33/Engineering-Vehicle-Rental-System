@@ -64,13 +64,26 @@ public interface OperatorMapper {
             + " NOT EXISTS (SELECT 1 FROM resource_booking b WHERE b.resource_type = 'OPERATOR'"
             + "   AND b.resource_id = o.id AND b.status <> 'RELEASED'"
             + "   AND b.occupied && CAST(#{window} AS tstzrange)) AS ok_h04_time,"
-            + " (o.status = 'AVAILABLE') AS ok_h05_status"
+            + " (o.status = 'AVAILABLE') AS ok_h05_status,"
+            // M2 遗留：H-04 同样区分实重叠与间隔不足，并给出所需/实际间隔
+            + " (SELECT CASE WHEN b5.occupied && CAST(#{rawWindow} AS tstzrange) THEN 'OVERLAP' ELSE 'GAP' END"
+            + "   FROM resource_booking b5 WHERE b5.resource_type = 'OPERATOR' AND b5.resource_id = o.id"
+            + "   AND b5.status <> 'RELEASED' AND b5.occupied && CAST(#{window} AS tstzrange)"
+            + "   ORDER BY lower(b5.occupied) LIMIT 1) AS conflict_type,"
+            + " #{bufferMin} AS required_gap_min,"
+            + " (SELECT min(GREATEST("
+            + "     EXTRACT(EPOCH FROM (lower(b6.occupied) - upper(CAST(#{rawWindow} AS tstzrange)))) / 60,"
+            + "     EXTRACT(EPOCH FROM (lower(CAST(#{rawWindow} AS tstzrange)) - upper(b6.occupied))) / 60))"
+            + "   FROM resource_booking b6 WHERE b6.resource_type = 'OPERATOR' AND b6.resource_id = o.id"
+            + "   AND b6.status <> 'RELEASED' AND b6.occupied && CAST(#{window} AS tstzrange)"
+            + "   AND NOT (b6.occupied && CAST(#{rawWindow} AS tstzrange))) AS actual_gap_min"
             + " FROM operator o CROSS JOIN site s"
             + " LEFT JOIN operator_skill sk ON sk.operator_id = o.id AND sk.pump_model_id = #{modelId}"
             + " WHERE s.id = #{siteId} ORDER BY o.operator_no")
     List<OperatorCandidateRow> candidates(@Param("siteId") UUID siteId, @Param("modelId") UUID modelId,
                                           @Param("workDate") LocalDate workDate,
-                                          @Param("window") String window);
+                                          @Param("window") String window, @Param("rawWindow") String rawWindow,
+                                          @Param("bufferMin") int bufferMin);
 
     @DataScope(resource = Resource.OPERATOR, perm = PermCode.OPERATOR_UPDATE)
     @Insert("INSERT INTO operator (id, operator_no, name, level, phone, home_address, home_geo_lat,"

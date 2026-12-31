@@ -14,7 +14,9 @@ import hk.evr.domain.dispatch.DispatchRules;
 import hk.evr.domain.dispatch.OccupiedRange;
 import hk.evr.domain.order.OrderAction;
 import hk.evr.domain.order.OrderStatus;
+import hk.evr.infra.db.entity.ApprovalInboxRow;
 import hk.evr.infra.db.entity.ApprovalInstanceRow;
+import hk.evr.infra.db.entity.ApprovalTaskRow;
 import hk.evr.infra.db.entity.AssignmentRow;
 import hk.evr.infra.db.entity.DepartmentRow;
 import hk.evr.infra.db.entity.DictItemRow;
@@ -26,7 +28,10 @@ import hk.evr.infra.db.entity.PumpCandidateRow;
 import hk.evr.infra.db.entity.PumpRow;
 import hk.evr.infra.db.entity.RentalOrderRow;
 import hk.evr.infra.db.entity.SiteRow;
-import hk.evr.infra.repository.ApprovalRepository;
+import hk.evr.domain.workflow.ApprovalDecision;
+import hk.evr.domain.workflow.ApprovalNode;
+import hk.evr.infra.repository.ApprovalInstanceRepository;
+import hk.evr.infra.repository.ApprovalTaskRepository;
 import hk.evr.infra.repository.DepartmentRepository;
 import hk.evr.infra.repository.DepartmentTaskRepository;
 import hk.evr.infra.repository.DictItemRepository;
@@ -76,7 +81,11 @@ public class DispatchService {
     private final SiteRepository siteRepository;
     private final DepartmentRepository departmentRepository;
     private final DepartmentTaskRepository departmentTaskRepository;
-    private final ApprovalRepository approvalRepository;
+    private final ApprovalInstanceRepository approvalInstances;
+    private final ApprovalTaskRepository approvalTasks;
+    private final ApprovalEngine approvalEngine;
+    private final ApprovalService approvalService;
+    private final ActionGuard actionGuard;
     private final DictItemRepository dictItemRepository;
     private final BookingService bookingService;
     private final ShortageService shortageService;
@@ -89,7 +98,9 @@ public class DispatchService {
     public DispatchService(OrderRepository orderRepository, DispatchRepository dispatchRepository,
                            PumpRepository pumpRepository, OperatorRepository operatorRepository,
                            SiteRepository siteRepository, DepartmentRepository departmentRepository,
-                           DepartmentTaskRepository departmentTaskRepository, ApprovalRepository approvalRepository,
+                           DepartmentTaskRepository departmentTaskRepository,
+                           ApprovalInstanceRepository approvalInstances, ApprovalTaskRepository approvalTasks,
+                           ApprovalEngine approvalEngine, ApprovalService approvalService, ActionGuard actionGuard,
                            DictItemRepository dictItemRepository, BookingService bookingService,
                            ShortageService shortageService, ObjectMapper objectMapper,
                            PlatformTransactionManager transactionManager) {
@@ -100,7 +111,11 @@ public class DispatchService {
         this.siteRepository = siteRepository;
         this.departmentRepository = departmentRepository;
         this.departmentTaskRepository = departmentTaskRepository;
-        this.approvalRepository = approvalRepository;
+        this.approvalInstances = approvalInstances;
+        this.approvalTasks = approvalTasks;
+        this.approvalEngine = approvalEngine;
+        this.approvalService = approvalService;
+        this.actionGuard = actionGuard;
         this.dictItemRepository = dictItemRepository;
         this.bookingService = bookingService;
         this.shortageService = shortageService;
@@ -117,15 +132,17 @@ public class DispatchService {
         int buffer = defaultBufferMinutes();
         OccupiedRange buffered = OccupiedRange.of(requirement.getWorkDate(), requirement.getTimeFrom(),
                 requirement.getTimeTo(), buffer, buffer);
+        OccupiedRange raw = OccupiedRange.window(requirement.getWorkDate(), requirement.getTimeFrom(),
+                requirement.getTimeTo());
 
         List<OrderDtos.PumpCandidateView> pumps = new ArrayList<>();
         for (PumpCandidateRow row : pumpRepository.candidates(site.getId(), requirement.getWorkDate(),
-                buffered.toPgRange())) {
+                buffered.toPgRange(), raw.toPgRange(), buffer)) {
             pumps.add(toPumpCandidate(row));
         }
         List<OrderDtos.OperatorCandidateView> operators = new ArrayList<>();
         for (OperatorCandidateRow row : operatorRepository.candidates(site.getId(), requirement.getPumpModelId(),
-                requirement.getWorkDate(), buffered.toPgRange())) {
+                requirement.getWorkDate(), buffered.toPgRange(), raw.toPgRange(), buffer)) {
             operators.add(toOperatorCandidate(row, site));
         }
         operators.sort(Comparator.comparing(OrderDtos.OperatorCandidateView::isUsable).reversed()
@@ -163,7 +180,7 @@ public class DispatchService {
         v.setModelName(row.getModelName());
         v.setSizeClass(row.getSizeClass());
         v.setAdminStatus(row.getAdminStatus());
-        v.setInspectionExpiry(row.getInspectionExpiry() == null ? null : row.getInspectionExpiry().toLocalDate());
+        v.setInspectionExpiry(row.getInspectionExpiry());
         List<OrderDtos.CheckView> checks = new ArrayList<>();
         checks.add(check(DispatchConstraint.V01, Boolean.TRUE.equals(row.getOkV01Usable()), null));
         checks.add(check(DispatchConstraint.V02, Boolean.TRUE.equals(row.getOkV02Time()),
@@ -177,6 +194,9 @@ public class DispatchService {
         v.setNextBusyAt(row.getNextBusyAt());
         v.setConflictOrderNo(row.getConflictOrderNo());
         v.setConflictWindow(row.getConflictWindow());
+        v.setConflictType(row.getConflictType());
+        v.setRequiredGapMin(row.getRequiredGapMin());
+        v.setActualGapMin(toMinutes(row.getActualGapMin()));
         return v;
     }
 
@@ -202,7 +222,15 @@ public class DispatchService {
         double distanceScore = Double.isNaN(distance) ? 0.5 : Math.max(0, 1 - distance / 30.0);
         double levelScore = "BIG".equals(row.getLevel()) ? 1.0 : 0.8;
         v.setScore(Math.round((0.6 * skill + 0.25 * distanceScore + 0.15 * levelScore) * 100) / 100.0);
+        v.setConflictType(row.getConflictType());
+        v.setRequiredGapMin(row.getRequiredGapMin());
+        v.setActualGapMin(toMinutes(row.getActualGapMin()));
         return v;
+    }
+
+    /** 實際間隔（分鐘）取整：候選回應只做提示，真正准入仍由服務端 assertSlotAllowed 判定。 */
+    private Integer toMinutes(java.math.BigDecimal value) {
+        return value == null ? null : value.setScale(0, java.math.RoundingMode.HALF_UP).intValue();
     }
 
     private OrderDtos.CheckView check(DispatchConstraint c, boolean ok, String reason) {
@@ -372,15 +400,16 @@ public class DispatchService {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "僅 ASSIGNED 可審核，當前 "
                     + order.getStatus());
         }
-        if (!ctx.isDeptHead()) {
-            throw new BizException(ErrorCode.SEC_NO_PERMISSION, "派工審核需部門負責人");
-        }
-        ApprovalInstanceRow round = approvalRepository.requireSubmitted(orderId);
+        actionGuard.requireDeptHead("派工審核需部門負責人");
+        // AP-2 单审实例：审批人按 role 解析到 OPS 负责人，归属由 ActionGuard 判定（B-03）
+        ApprovalInstanceRow round = approvalEngine.requireInFlight(ApprovalNode.AP_2, orderId);
         long fingerprint = assignmentFingerprint(orderId);
         if (round.getRevisionSum() != null && round.getRevisionSum() != fingerprint) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "revision",
                     "派工自提交後已被修改（內容指紋已變），請走重新提交（T17a）");
         }
+        decideTaskOfInstance(round.getId(), ApprovalDecision.APPROVED, null);
+
         List<AssignmentRow> assignments = activeAssignments(orderId);
         for (OrderRequirementRow r : orderRepository.requirements(orderId)) {
             if (OrderStatus.REQ_CANCELLED.equals(r.getStatus())) {
@@ -394,7 +423,10 @@ public class DispatchService {
                 orderRepository.updateRequirementStatus(r.getId(), OrderStatus.REQ_PENDING, OrderStatus.REQ_ASSIGNED);
             }
         }
-        generateDepartmentTasks(order, assignments, round.getRoundNo(), ctx);
+        // 四部门并行会签：approval_task 每部门一条（判定口径），department_task 只是执行记录
+        ApprovalInstanceRow countersign = approvalEngine.openCountersign(ApprovalNode.AP_3_6, orderId,
+                round.getRevisionSum(), round.getChangeSummary(), ctx.userId(), round.getRoundNo());
+        generateDepartmentTasks(order, assignments, round.getRoundNo(), countersign.getId(), ctx);
         for (AssignmentRow a : assignments) {
             if ("PENDING_REVIEW".equals(a.getStatus()) || "DRAFT".equals(a.getStatus())
                     || "APPROVED".equals(a.getStatus())) {
@@ -407,7 +439,6 @@ public class DispatchService {
         orderRepository.addTransition(orderId, OrderStatus.ASSIGNED, OrderStatus.DISPATCHED,
                 OrderAction.DISPATCH_APPROVE.transitionCode(), ctx.userId(), ctx.deptCode(), null,
                 jsonValue(roundPayload(round)), RequestContext.currentRequestId());
-        approvalRepository.approve(orderId, round.getRoundNo(), ctx.userId());
         return activeAssignments(orderId).stream()
                 .map(a -> toAssignmentView(a, true))
                 .collect(Collectors.toList());
@@ -420,13 +451,12 @@ public class DispatchService {
         if (!OrderStatus.ASSIGNED.equals(order.getStatus())) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "僅 ASSIGNED 可駁回");
         }
-        if (!ctx.isDeptHead()) {
-            throw new BizException(ErrorCode.SEC_NO_PERMISSION, "派工駁回需部門負責人");
-        }
+        actionGuard.requireDeptHead("派工駁回需部門負責人");
         if (reason == null || reason.isBlank()) {
             throw BizException.of(ErrorCode.BIZ_422_VALIDATION, "reason", "駁回必須填寫原因");
         }
-        ApprovalInstanceRow round = approvalRepository.requireSubmitted(orderId);
+        ApprovalInstanceRow round = approvalEngine.requireInFlight(ApprovalNode.AP_2, orderId);
+        decideTaskOfInstance(round.getId(), ApprovalDecision.REJECTED, reason);
         for (AssignmentRow a : activeAssignments(orderId)) {
             dispatchRepository.updateStatus(a.getId(), a.getStatus(), "RELEASED", ctx.userId());
             bookingService.releaseAssignment(a.getId());
@@ -442,7 +472,6 @@ public class DispatchService {
         orderRepository.addTransition(orderId, OrderStatus.ASSIGNED, OrderStatus.OP_CONFIRMED,
                 OrderAction.DISPATCH_REJECT.transitionCode(), ctx.userId(), ctx.deptCode(), reason,
                 jsonValue(roundPayload(round)), RequestContext.currentRequestId());
-        approvalRepository.reject(orderId, round.getRoundNo(), reason, ctx.userId());
         OrderDtos.OrderView view = new OrderDtos.OrderView();
         view.setId(order.getId());
         view.setOrderNo(order.getOrderNo());
@@ -470,7 +499,7 @@ public class DispatchService {
         if (req == null || req.getSummary() == null || req.getSummary().isBlank()) {
             throw BizException.of(ErrorCode.BIZ_422_VALIDATION, "summary", "重新提交必須填寫變更說明");
         }
-        ApprovalInstanceRow last = approvalRepository.latest(orderId);
+        ApprovalInstanceRow last = approvalInstances.latestByOrder(orderId);
         if (last == null || !"REJECTED".equals(last.getStatus())) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "round",
                     "當前沒有被駁回的派工輪次，無需重新提交");
@@ -512,16 +541,28 @@ public class DispatchService {
         return result;
     }
 
-    /** 并發重提會撞 uq_approval_round（同一輪號唯一），翻譯成業務 409 而不是 500。 */
+    /** 并发重提会撞 uq_instance_round / uq_instance_open，翻译成业务 409 而不是 500。 */
     private ApprovalInstanceRow submitRound(UUID orderId, long fingerprint, UUID actor, String summary) {
         try {
-            return approvalRepository.submit(orderId, fingerprint, actor, summary);
+            return approvalEngine.openSequential(ApprovalNode.AP_2, orderId, fingerprint, summary, actor);
         } catch (DataIntegrityViolationException e) {
             if (isUniqueViolation(e)) {
                 throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "round",
                         "派工輪次已被其他請求提交，請刷新後重試");
             }
             throw e;
+        }
+    }
+
+    /** 对实例发起决定：单审实例只有一条任务；取不到说明实例与任务不一致（数据被手工改动）。 */
+    private void decideTaskOfInstance(UUID instanceId, ApprovalDecision decision, String note) {
+        List<ApprovalInboxRow> rows = approvalTasks.byInstance(instanceId);
+        ApprovalInboxRow task = rows.stream().filter(r -> "PENDING".equals(r.getStatus())).findFirst()
+                .orElseThrow(() -> BizException.of(ErrorCode.BIZ_409_TASK_ALREADY_DECIDED, "status",
+                        "該審批實例沒有待處理任務，請刷新"));
+        DecideResult result = approvalService.decide(task.getId(), decision, note, null);
+        if (result.needsEscalation()) {
+            throw new BizException(ErrorCode.BIZ_409_COUNTERSIGN_ESCALATED);
         }
     }
 
@@ -558,17 +599,23 @@ public class DispatchService {
     }
 
     private void generateDepartmentTasks(RentalOrderRow order, List<AssignmentRow> assignments, int roundNo,
-                                         ScopeContext ctx) {
+                                        UUID approvalInstanceId, ScopeContext ctx) {
+        // 部門執行記錄與本次會簽的 approval_task 一一對應（同部門多條執行記錄共用一條審批任務）
+        Map<String, UUID> approvalTaskIds = approvalTasks.byInstance(approvalInstanceId).stream()
+                .filter(t -> t.getDeptCode() != null)
+                .collect(Collectors.toMap(ApprovalInboxRow::getDeptCode, ApprovalInboxRow::getId, (a, b) -> a));
         for (AssignmentRow a : assignments) {
-            upsertTask(order, a, "TOW", "TOWING", jobPayload(a), roundNo, ctx);
-            upsertTask(order, a, "HOSE", "HOSE", jobPayload(a), roundNo, ctx);
+            upsertTask(order, a, "TOW", "TOWING", jobPayload(a), roundNo, ctx, approvalTaskIds.get("TOW"));
+            upsertTask(order, a, "HOSE", "HOSE", jobPayload(a), roundNo, ctx, approvalTaskIds.get("HOSE"));
         }
-        upsertTask(order, null, "BLD", "PIPE_INSTALL", orderPayload(order), roundNo, ctx);
-        upsertTask(order, null, "WH", "WAREHOUSE_PREP", orderPayload(order), roundNo, ctx);
+        upsertTask(order, null, "BLD", "PIPE_INSTALL", orderPayload(order), roundNo, ctx,
+                approvalTaskIds.get("BLD"));
+        upsertTask(order, null, "WH", "WAREHOUSE_PREP", orderPayload(order), roundNo, ctx,
+                approvalTaskIds.get("WH"));
     }
 
     private void upsertTask(RentalOrderRow order, AssignmentRow a, String deptCode, String taskType,
-                            String payload, int roundNo, ScopeContext ctx) {
+                            String payload, int roundNo, ScopeContext ctx, UUID approvalTaskId) {
         DepartmentRow dept = departmentRepository.findByCode(deptCode);
         if (dept == null) {
             throw new BizException(ErrorCode.BIZ_422_UNKNOWN_DEPARTMENT, "缺少部門配置：" + deptCode);
@@ -582,6 +629,7 @@ public class DispatchService {
         task.setDeptId(dept.getId());
         task.setOwnerDeptId(dept.getId());
         task.setRoundNo(roundNo);
+        task.setApprovalTaskId(approvalTaskId);
         departmentTaskRepository.upsert(task, ctx.userId());
     }
 
@@ -815,8 +863,8 @@ public class DispatchService {
                 orderRepository.addTransition(fresh.getId(), OrderStatus.OP_CONFIRMED, OrderStatus.ASSIGNED,
                         OrderAction.ASSIGN_SUBMIT.transitionCode(), ctx.userId(), ctx.deptCode(),
                         "全部需求行已派工", "{}", RequestContext.currentRequestId());
-                approvalRepository.submit(fresh.getId(), assignmentFingerprint(fresh.getId()), ctx.userId(),
-                        "派工提交");
+                // T09：派工提交即开启 AP-2 单审实例（轮次 = 订单最大轮次 + 1）
+                submitRound(fresh.getId(), assignmentFingerprint(fresh.getId()), ctx.userId(), "派工提交");
             }
         }
         shortageService.refresh(requirement.getWorkDate());
@@ -837,8 +885,7 @@ public class DispatchService {
     }
 
     private boolean hasSubmittedRound(UUID orderId) {
-        ApprovalInstanceRow latest = approvalRepository.latest(orderId);
-        return latest != null && "SUBMITTED".equals(latest.getStatus());
+        return approvalInstances.hasInFlight(orderId);
     }
 
     private List<AssignmentRow> activeAssignments(UUID orderId) {

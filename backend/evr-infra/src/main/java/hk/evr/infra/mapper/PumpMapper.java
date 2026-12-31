@@ -82,11 +82,24 @@ public interface PumpMapper {
             + "   AND b3.occupied && CAST(#{window} AS tstzrange) LIMIT 1) AS conflict_order_no,"
             + " (SELECT b4.occupied::text FROM resource_booking b4 WHERE b4.resource_type = 'PUMP'"
             + "   AND b4.resource_id = p.id AND b4.status <> 'RELEASED'"
-            + "   AND b4.occupied && CAST(#{window} AS tstzrange) ORDER BY lower(b4.occupied) LIMIT 1) AS conflict_window"
+            + "   AND b4.occupied && CAST(#{window} AS tstzrange) ORDER BY lower(b4.occupied) LIMIT 1) AS conflict_window,"
+            // M2 遗留：区分「实重叠（硬阻断不可覆盖）」与「缓冲间隔不足（默认 409，负责人可放行）」
+            + " (SELECT CASE WHEN b5.occupied && CAST(#{rawWindow} AS tstzrange) THEN 'OVERLAP' ELSE 'GAP' END"
+            + "   FROM resource_booking b5 WHERE b5.resource_type = 'PUMP' AND b5.resource_id = p.id"
+            + "   AND b5.status <> 'RELEASED' AND b5.occupied && CAST(#{window} AS tstzrange)"
+            + "   ORDER BY lower(b5.occupied) LIMIT 1) AS conflict_type,"
+            + " #{bufferMin} AS required_gap_min,"
+            + " (SELECT min(GREATEST("
+            + "     EXTRACT(EPOCH FROM (lower(b6.occupied) - upper(CAST(#{rawWindow} AS tstzrange)))) / 60,"
+            + "     EXTRACT(EPOCH FROM (lower(CAST(#{rawWindow} AS tstzrange)) - upper(b6.occupied))) / 60))"
+            + "   FROM resource_booking b6 WHERE b6.resource_type = 'PUMP' AND b6.resource_id = p.id"
+            + "   AND b6.status <> 'RELEASED' AND b6.occupied && CAST(#{window} AS tstzrange)"
+            + "   AND NOT (b6.occupied && CAST(#{rawWindow} AS tstzrange))) AS actual_gap_min"
             + " FROM pump p JOIN pump_model pm ON pm.id = p.model_id CROSS JOIN site s"
             + " WHERE s.id = #{siteId} ORDER BY p.pump_no")
     List<PumpCandidateRow> candidates(@Param("siteId") UUID siteId, @Param("workDate") LocalDate workDate,
-                                      @Param("window") String window);
+                                      @Param("window") String window, @Param("rawWindow") String rawWindow,
+                                      @Param("bufferMin") int bufferMin);
 
     @Insert("INSERT INTO pump (id, pump_no, model_id, plate_no, owner_type, supplier_name, rent_cost,"
             + " admin_status, odometer, chassis_height, inspection_expiry, insurance_expiry, dept_id,"

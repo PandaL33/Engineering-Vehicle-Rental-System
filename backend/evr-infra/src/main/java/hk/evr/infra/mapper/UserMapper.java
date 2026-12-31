@@ -20,6 +20,12 @@ public interface UserMapper extends BaseMapper<UserRow> {
     @NoDataScope("登入前按手机号/工号查账号，此时尚无 ScopeContext")
     UserRow selectByLogin(@Param("login") String login);
 
+    /** 審批人解析（T-09）：按部門 + 層級找現職負責人，屬系統行為，不按數據範圍過濾。 */
+    @NoDataScope("審批人解析是系統行為，按部門與層級取現職負責人")
+    @org.apache.ibatis.annotations.Select("SELECT u.id FROM app_user u WHERE u.dept_id = #{deptId}"
+            + " AND u.level = #{level} AND u.status = 'ACTIVE' ORDER BY u.created_at LIMIT 1")
+    UUID findActiveByDeptAndLevel(@Param("deptId") UUID deptId, @Param("level") String level);
+
     @NoDataScope("ScopedRepository 写路径判定：先取原始行，再按 scope 决定 403 或 409")
     UserRow selectRawById(@Param("id") UUID id);
 

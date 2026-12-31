@@ -43,6 +43,11 @@ public final class PermCode {
     public static final String HOSE_ASSIGN = "hose:assign";
     public static final String ALERT_READ = "alert:read";
 
+    // ---- M3 審批（方案 §4.8 / §5.2） ----
+    public static final String APPROVAL_READ = "approval:read";
+    public static final String APPROVAL_DECIDE = "approval:decide";
+    public static final String APPROVAL_RESUME = "approval:resume";
+
     private PermCode() {
     }
 }

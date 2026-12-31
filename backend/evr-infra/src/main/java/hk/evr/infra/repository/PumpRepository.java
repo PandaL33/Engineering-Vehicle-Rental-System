@@ -114,8 +114,9 @@ public class PumpRepository {
         return mapper.statusLog(pumpId);
     }
 
-    public List<PumpCandidateRow> candidates(UUID siteId, LocalDate workDate, String window) {
-        return mapper.candidates(siteId, workDate, window);
+    public List<PumpCandidateRow> candidates(UUID siteId, LocalDate workDate, String window, String rawWindow,
+                                             int bufferMin) {
+        return mapper.candidates(siteId, workDate, window, rawWindow, bufferMin);
     }
 
     public List<PumpModelRow> models() {

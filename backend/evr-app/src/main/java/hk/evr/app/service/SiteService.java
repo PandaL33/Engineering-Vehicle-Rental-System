@@ -144,7 +144,7 @@ public class SiteService {
     public void releaseBlacklist(UUID siteId, UUID blacklistId) {
         ScopeContext ctx = ScopeContextHolder.require();
         siteRepository.get(siteId);
-        siteRepository.releaseBlacklist(blacklistId, ctx.userId());
+        siteRepository.releaseBlacklist(siteId, blacklistId, ctx.userId());
     }
 
     public SiteRow requireVisible(UUID id) {

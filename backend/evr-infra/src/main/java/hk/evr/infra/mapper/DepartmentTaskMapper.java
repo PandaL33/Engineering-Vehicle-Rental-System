@@ -25,14 +25,15 @@ public interface DepartmentTaskMapper {
 
     /** NC-07：自然键幂等（含轮次，旧轮任务保留为 VOIDED 历史）。 */
     @Insert("INSERT INTO department_task (id, order_id, assignment_id, dept_code, task_type, status,"
-            + " planned_at, payload, dept_id, owner_dept_id, round_no, created_by, updated_by)"
+            + " planned_at, payload, approval_task_id, dept_id, owner_dept_id, round_no, created_by, updated_by)"
             + " VALUES (#{id}, #{orderId}, #{assignmentId}, #{deptCode}, #{taskType}, 'PENDING',"
-            + " #{plannedAt}, CAST(#{payload} AS jsonb), #{deptId}, #{ownerDeptId}, #{roundNo},"
-            + " #{createdBy}, #{updatedBy})"
+            + " #{plannedAt}, CAST(#{payload} AS jsonb), #{approvalTaskId}, #{deptId}, #{ownerDeptId},"
+            + " #{roundNo}, #{createdBy}, #{updatedBy})"
             + " ON CONFLICT (order_id, dept_code, task_type,"
             + " COALESCE(assignment_id, '00000000-0000-0000-0000-000000000000'::uuid), round_no)"
             + " DO UPDATE SET status = 'PENDING', planned_at = EXCLUDED.planned_at,"
-            + " payload = EXCLUDED.payload, reject_reason = NULL, confirmed_by = NULL, confirmed_at = NULL,"
+            + " payload = EXCLUDED.payload, approval_task_id = EXCLUDED.approval_task_id, reject_reason = NULL,"
+            + " confirmed_by = NULL, confirmed_at = NULL,"
             + " updated_at = now(), version = department_task.version + 1")
     int upsert(DepartmentTaskRow row);
 

@@ -419,8 +419,13 @@ class DispatchDbTest {
         assertThat(jdbc.queryForList("SELECT status FROM department_task WHERE order_id = ? AND round_no = 1",
                 String.class, UUID.fromString(orderId)))
                 .containsOnly("REJECTED", "VOIDED");
-        assertThat(jdbc.queryForObject("SELECT status FROM approval_instance WHERE order_id = ?",
-                String.class, UUID.fromString(orderId))).isEqualTo("REJECTED");
+        assertThat(jdbc.queryForObject("SELECT status FROM approval_instance WHERE order_id = ?"
+                + " AND node_code = 'AP-3~6'", String.class, UUID.fromString(orderId))).isEqualTo("REJECTED");
+        // 审批事实：已批准的保留（APPROVED）、驳回的留证、其余未决任务作废（NB-04）
+        assertThat(jdbc.queryForList("SELECT status FROM approval_task WHERE instance_id ="
+                + " (SELECT id FROM approval_instance WHERE order_id = ? AND node_code = 'AP-3~6')",
+                String.class, UUID.fromString(orderId)))
+                .containsExactlyInAnyOrder("APPROVED", "REJECTED", "VOIDED", "VOIDED");
     }
 
     // ---------------- T17a 重提 ----------------
@@ -626,6 +631,32 @@ class DispatchDbTest {
         expectBiz(ErrorCode.BIZ_409_STATE_CONFLICT, () -> assign(orderId, PUMP_101, OP_001, null));
     }
 
+    @Test
+    @Order(18)
+    void candidateResponseDistinguishesOverlapFromGap() {
+        as(OPS_MEMBER);
+        String booked = newOrder("2027-03-20", SITE_OPEN, MODEL_46, 1, "09:00", "12:00");
+        assign(booked, PUMP_101, OP_001, null);
+
+        // 实重叠：10:00–13:00 与 09:00–12:00 相交 → OVERLAP（硬阻断，不可覆盖）
+        String overlapping = newOrder("2027-03-20", SITE_OPEN, MODEL_46, 1, "10:00", "13:00");
+        OrderDtos.PumpCandidateView overlapPump = candidatePump(overlapping, PUMP_101);
+        assertThat(overlapPump.getConflictType()).isEqualTo("OVERLAP");
+        assertThat(overlapPump.isUsable()).isFalse();
+        assertThat(overlapPump.getRequiredGapMin()).isEqualTo(30);
+
+        // 间隔不足：12:15 开始，距上一单结束仅 15 分钟 → GAP（负责人可填原因放行）
+        String tight = newOrder("2027-03-20", SITE_OPEN, MODEL_46, 1, "12:15", "15:15");
+        OrderDtos.PumpCandidateView gapPump = candidatePump(tight, PUMP_101);
+        assertThat(gapPump.getConflictType()).isEqualTo("GAP");
+        assertThat(gapPump.getActualGapMin()).isEqualTo(15);
+        assertThat(gapPump.getRequiredGapMin()).isEqualTo(30);
+        // 机手候选同一口径
+        OrderDtos.OperatorCandidateView gapOperator = candidateOperator(tight, OP_001);
+        assertThat(gapOperator.getConflictType()).isEqualTo("GAP");
+        assertThat(gapOperator.getActualGapMin()).isEqualTo(15);
+    }
+
     // ---------------- helpers ----------------
 
     /** 从真实账号载入权限上下文（角色 → 权限码 → 数据范围），与登录流程同一数据源。 */
@@ -658,6 +689,20 @@ class DispatchDbTest {
         return taskService.byOrder(UUID.fromString(orderId)).stream()
                 .filter(t -> deptCode.equals(t.getDeptCode())).findFirst()
                 .orElseThrow(() -> new IllegalStateException("缺少部門任務 " + deptCode));
+    }
+
+    private OrderDtos.PumpCandidateView candidatePump(String orderId, String pumpId) {
+        String requirementId = orderService.get(UUID.fromString(orderId)).getRequirements().get(0).getId().toString();
+        return dispatchService.candidates(UUID.fromString(requirementId)).getPumps().stream()
+                .filter(p -> pumpId.equals(p.getPumpId().toString())).findFirst()
+                .orElseThrow(() -> new IllegalStateException("缺少泵車候選 " + pumpId));
+    }
+
+    private OrderDtos.OperatorCandidateView candidateOperator(String orderId, String operatorId) {
+        String requirementId = orderService.get(UUID.fromString(orderId)).getRequirements().get(0).getId().toString();
+        return dispatchService.candidates(UUID.fromString(requirementId)).getOperators().stream()
+                .filter(o -> operatorId.equals(o.getOperatorId().toString())).findFirst()
+                .orElseThrow(() -> new IllegalStateException("缺少機手候選 " + operatorId));
     }
 
     private String newOrder(String date, String siteId, String modelId, int pumpQty) {

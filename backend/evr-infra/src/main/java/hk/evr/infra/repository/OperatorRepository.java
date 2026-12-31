@@ -50,8 +50,9 @@ public class OperatorRepository {
         return mapper.count(q, level, status);
     }
 
-    public List<OperatorCandidateRow> candidates(UUID siteId, UUID modelId, LocalDate workDate, String window) {
-        return mapper.candidates(siteId, modelId, workDate, window);
+    public List<OperatorCandidateRow> candidates(UUID siteId, UUID modelId, LocalDate workDate, String window,
+                                                 String rawWindow, int bufferMin) {
+        return mapper.candidates(siteId, modelId, workDate, window, rawWindow, bufferMin);
     }
 
     public OperatorRow create(OperatorRow row, UUID actor) {

@@ -167,6 +167,10 @@ public final class OrderDtos {
         private OffsetDateTime nextBusyAt;
         private String conflictOrderNo;
         private String conflictWindow;
+        /** OVERLAP＝实重叠（硬阻断不可覆盖）；GAP＝缓冲间隔不足（默认 409，Operation 负责人填原因可放行）。 */
+        private String conflictType;
+        private Integer requiredGapMin;
+        private Integer actualGapMin;
     }
 
     @Data
@@ -180,6 +184,9 @@ public final class OrderDtos {
         private Double score;
         private boolean usable;
         private List<CheckView> checks;
+        private String conflictType;
+        private Integer requiredGapMin;
+        private Integer actualGapMin;
     }
 
     @Data

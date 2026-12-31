@@ -5,6 +5,7 @@ import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 /** 启动类。扫描根包 hk.evr 以纳入 common/infra 的组件。 */
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @MapperScan("hk.evr.infra.mapper")
 @EnableConfigurationProperties(JwtProperties.class)
 @EnableTransactionManagement
+@EnableScheduling
 public class EvrApplication {
 
     public static void main(String[] args) {

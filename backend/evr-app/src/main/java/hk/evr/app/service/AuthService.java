@@ -158,6 +158,9 @@ public class AuthService {
         if (ctx.hasPermission(PermCode.ORG_READ)) {
             menus.add(new AuthDtos.MenuView("org.profile", "我的資料", "/profile", PermCode.ORG_READ));
         }
+        if (ctx.hasPermission(PermCode.APPROVAL_READ)) {
+            menus.add(new AuthDtos.MenuView("approvals", "待辦中心", "/approvals", PermCode.APPROVAL_READ));
+        }
         return menus;
     }
 

@@ -79,11 +79,16 @@ public interface SiteMapper {
             + " updated_by) VALUES (#{id}, #{siteId}, #{operatorId}, #{reason}, #{addedBy}, #{addedBy}, #{addedBy})")
     int insertBlacklist(SiteBlacklistRow row);
 
-    @DataScope(resource = Resource.SITE, perm = PermCode.SITE_BLACKLIST)
+    /**
+     * 解除黑名單：可見性由服務層先 {@code siteRepository.get(siteId)} 校驗（地盤 scoped 讀），
+     * 這裡再以 {@code site_id} 綁定，杜絕拿本部門地盤權限改他人地盤的黑名單行。
+     * 不能沿用 {@code @DataScope(SITE)}：注入片段會指向 site 表，而本語句更新的是黑名單表（42703）。
+     */
+    @NoDataScope("地盤可見性由服務層 scoped 讀校驗，並以 site_id 綁定黑名單行歸屬")
     @Update("UPDATE site_operator_blacklist SET released_at = now(), release_approved_by = #{actor},"
             + " updated_at = now(), updated_by = #{actor}, version = version + 1"
-            + " WHERE id = #{id} AND released_at IS NULL")
-    int releaseBlacklist(@Param("id") UUID id, @Param("actor") UUID actor);
+            + " WHERE id = #{id} AND site_id = #{siteId} AND released_at IS NULL")
+    int releaseBlacklist(@Param("id") UUID id, @Param("siteId") UUID siteId, @Param("actor") UUID actor);
 
     /** 地盤转场耗时（M-04）：未配置返回 null，由默认缓冲兜底。 */
     @NoDataScope("轉場矩陣為全局主數據，單條時長不承載業務明細")

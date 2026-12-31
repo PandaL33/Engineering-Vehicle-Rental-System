@@ -4,6 +4,8 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -22,7 +24,7 @@ public class PumpCandidateRow {
     private BigDecimal modelFootprintL;
     private BigDecimal modelFootprintW;
     private BigDecimal modelChassisHeight;
-    private OffsetDateTime inspectionExpiry;
+    private LocalDate inspectionExpiry;
 
     private Boolean okV01Usable;
     private Boolean okV02Time;
@@ -34,4 +36,8 @@ public class PumpCandidateRow {
     private OffsetDateTime nextBusyAt;
     private String conflictOrderNo;
     private String conflictWindow;
+    /** M2 遗留：衝突類型 OVERLAP（實重疊，硬阻斷）/ GAP（間隔不足，默認 409 + 負責人可放行）。 */
+    private String conflictType;
+    private Integer requiredGapMin;
+    private BigDecimal actualGapMin;
 }

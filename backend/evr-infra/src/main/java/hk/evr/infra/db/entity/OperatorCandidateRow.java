@@ -30,4 +30,8 @@ public class OperatorCandidateRow {
     private Boolean okH03License;
     private Boolean okH04Time;
     private Boolean okH05Status;
+    /** M2 遗留：衝突類型 OVERLAP / GAP 與所需、實際間隔（分鐘）。 */
+    private String conflictType;
+    private Integer requiredGapMin;
+    private BigDecimal actualGapMin;
 }

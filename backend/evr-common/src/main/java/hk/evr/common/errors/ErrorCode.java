@@ -71,6 +71,23 @@ public enum ErrorCode {
     BIZ_422_CLIENT_BUFFER_FORBIDDEN(HttpStatus.UNPROCESSABLE_ENTITY, "BIZ_422_CLIENT_BUFFER_FORBIDDEN",
             "緩衝時長由服務端計算，客戶端不得傳入"),
 
+    // ---------- M3 審批引擎（方案 §3.8 / §5.4 / §6.2） ----------
+    BIZ_409_INSTANCE_ESCALATED(HttpStatus.CONFLICT, "BIZ_409_INSTANCE_ESCALATED",
+            "該會簽已升級管理者，請先由管理者執行恢復（resume）後再審批"),
+    BIZ_409_INSTANCE_CLOSED(HttpStatus.CONFLICT, "BIZ_409_INSTANCE_CLOSED", "該審批實例已關閉"),
+    BIZ_409_INSTANCE_NOT_ESCALATED(HttpStatus.CONFLICT, "BIZ_409_INSTANCE_NOT_ESCALATED",
+            "僅升級（ESCALATED）狀態的審批實例可恢復"),
+    BIZ_409_INSTANCE_ALREADY_OPEN(HttpStatus.CONFLICT, "BIZ_409_INSTANCE_ALREADY_OPEN",
+            "該審批對象已有在途實例，請刷新後在同一實例上繼續"),
+    BIZ_409_TASK_ALREADY_DECIDED(HttpStatus.CONFLICT, "BIZ_409_TASK_ALREADY_DECIDED",
+            "該審批任務已被處理，請刷新"),
+    BIZ_409_COUNTERSIGN_ESCALATED(HttpStatus.CONFLICT, "BIZ_409_COUNTERSIGN_ESCALATED",
+            "您的審批已記錄；該會簽缺少部門任務，已升級管理者處理"),
+    BIZ_422_NO_APPROVER_RESOLVED(HttpStatus.UNPROCESSABLE_ENTITY, "BIZ_422_NO_APPROVER_RESOLVED",
+            "未解析到審批人（部門負責人缺位），請先配置負責人"),
+    BIZ_422_PROXY_REASON_REQUIRED(HttpStatus.UNPROCESSABLE_ENTITY, "BIZ_422_PROXY_REASON_REQUIRED",
+            "代審必須填寫代審原因"),
+
     // ---------- 系统 ----------
     SYS_500_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "SYS_500_INTERNAL", "系統暫時無法處理，請聯絡管理員"),
     SYS_503_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "SYS_503_NOT_READY", "服務尚未就緒");

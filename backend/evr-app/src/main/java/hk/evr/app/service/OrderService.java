@@ -20,7 +20,7 @@ import hk.evr.infra.db.entity.OrderStateTransitionRow;
 import hk.evr.infra.db.entity.PumpModelRow;
 import hk.evr.infra.db.entity.RentalOrderRow;
 import hk.evr.infra.db.entity.SiteRow;
-import hk.evr.infra.repository.ApprovalRepository;
+import hk.evr.infra.repository.ApprovalInstanceRepository;
 import hk.evr.infra.repository.DepartmentRepository;
 import hk.evr.infra.repository.DepartmentTaskRepository;
 import hk.evr.infra.repository.DispatchRepository;
@@ -50,7 +50,7 @@ public class OrderService {
     private final DepartmentRepository departmentRepository;
     private final DepartmentTaskRepository departmentTaskRepository;
     private final DispatchRepository dispatchRepository;
-    private final ApprovalRepository approvalRepository;
+    private final ApprovalInstanceRepository approvalInstances;
     private final BookingService bookingService;
     private final ShortageService shortageService;
     private final ObjectMapper objectMapper;
@@ -58,7 +58,7 @@ public class OrderService {
     public OrderService(OrderRepository orderRepository, CustomerService customerService, SiteService siteService,
                         PumpRepository pumpRepository, DepartmentRepository departmentRepository,
                         DepartmentTaskRepository departmentTaskRepository, DispatchRepository dispatchRepository,
-                        ApprovalRepository approvalRepository, BookingService bookingService,
+                        ApprovalInstanceRepository approvalInstances, BookingService bookingService,
                         ShortageService shortageService, ObjectMapper objectMapper) {
         this.orderRepository = orderRepository;
         this.customerService = customerService;
@@ -67,7 +67,7 @@ public class OrderService {
         this.departmentRepository = departmentRepository;
         this.departmentTaskRepository = departmentTaskRepository;
         this.dispatchRepository = dispatchRepository;
-        this.approvalRepository = approvalRepository;
+        this.approvalInstances = approvalInstances;
         this.bookingService = bookingService;
         this.shortageService = shortageService;
         this.objectMapper = objectMapper;
@@ -299,7 +299,7 @@ public class OrderService {
             shortageDates.add(r.getWorkDate());
         }
         departmentTaskRepository.cancelByOrder(id, ctx.userId());
-        approvalRepository.voidSubmitted(id, ctx.userId());
+        approvalInstances.cancelInFlight(id, req.getReason(), ctx.userId());
         orderRepository.cancel(id, row.getStatus(), req.getReason(), ctx.userName(), ctx.userId(), row.getVersion());
         // T19：S7 開工前取消；其餘狀態走 T07
         String actionCode = OrderStatus.READY.equals(row.getStatus())

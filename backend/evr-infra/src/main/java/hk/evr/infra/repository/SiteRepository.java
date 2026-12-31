@@ -103,8 +103,8 @@ public class SiteRepository {
         return row;
     }
 
-    public void releaseBlacklist(UUID id, UUID actor) {
-        if (mapper.releaseBlacklist(id, actor) != 1) {
+    public void releaseBlacklist(UUID siteId, UUID id, UUID actor) {
+        if (mapper.releaseBlacklist(id, siteId, actor) != 1) {
             throw new BizException(ErrorCode.BIZ_404_NOT_FOUND);
         }
         auditWriter.ok("site.blacklist.release", "site_operator_blacklist", id.toString());

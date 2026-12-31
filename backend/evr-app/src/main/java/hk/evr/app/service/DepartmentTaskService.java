@@ -10,13 +10,15 @@ import hk.evr.domain.dispatch.DispatchConstraint;
 import hk.evr.domain.order.OrderAction;
 import hk.evr.domain.order.OrderStatus;
 import hk.evr.infra.db.entity.ApprovalInstanceRow;
+import hk.evr.infra.db.entity.ApprovalTaskRow;
 import hk.evr.infra.db.entity.AssignmentRow;
-import hk.evr.infra.db.entity.DepartmentRow;
 import hk.evr.infra.db.entity.DepartmentTaskRow;
 import hk.evr.infra.db.entity.OrderRequirementRow;
 import hk.evr.infra.db.entity.RentalOrderRow;
-import hk.evr.infra.repository.ApprovalRepository;
-import hk.evr.infra.repository.DepartmentRepository;
+import hk.evr.domain.workflow.ApprovalDecision;
+import hk.evr.domain.workflow.ApprovalNode;
+import hk.evr.infra.repository.ApprovalInstanceRepository;
+import hk.evr.infra.repository.ApprovalTaskRepository;
 import hk.evr.infra.repository.DepartmentTaskRepository;
 import hk.evr.infra.repository.DispatchRepository;
 import hk.evr.infra.repository.OrderRepository;
@@ -45,17 +47,22 @@ public class DepartmentTaskService {
     private final DepartmentTaskRepository taskRepository;
     private final OrderRepository orderRepository;
     private final DispatchRepository dispatchRepository;
-    private final DepartmentRepository departmentRepository;
-    private final ApprovalRepository approvalRepository;
+    private final ApprovalInstanceRepository approvalInstances;
+    private final ApprovalTaskRepository approvalTasks;
+    private final ApprovalService approvalService;
+    private final ActionGuard actionGuard;
 
     public DepartmentTaskService(DepartmentTaskRepository taskRepository, OrderRepository orderRepository,
-                                 DispatchRepository dispatchRepository, DepartmentRepository departmentRepository,
-                                 ApprovalRepository approvalRepository) {
+                                 DispatchRepository dispatchRepository,
+                                 ApprovalInstanceRepository approvalInstances, ApprovalTaskRepository approvalTasks,
+                                 ApprovalService approvalService, ActionGuard actionGuard) {
         this.taskRepository = taskRepository;
         this.orderRepository = orderRepository;
         this.dispatchRepository = dispatchRepository;
-        this.departmentRepository = departmentRepository;
-        this.approvalRepository = approvalRepository;
+        this.approvalInstances = approvalInstances;
+        this.approvalTasks = approvalTasks;
+        this.approvalService = approvalService;
+        this.actionGuard = actionGuard;
     }
 
     public List<OrderDtos.TaskView> list(String deptCode, String status, UUID orderId, LocalDate workDate,
@@ -90,7 +97,7 @@ public class DepartmentTaskService {
     public OrderDtos.TaskView update(UUID id, OrderDtos.TaskUpdateRequest req) {
         ScopeContext ctx = ScopeContextHolder.require();
         DepartmentTaskRow task = taskRepository.get(id);
-        assertOwnDept(task, ctx);
+        actionGuard.requireOwnDept(task.getOwnerDeptId());
         if (!"PENDING".equals(task.getStatus())) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "任務已處理，不可再修改");
         }
@@ -103,16 +110,13 @@ public class DepartmentTaskService {
     public OrderDtos.TaskView confirm(UUID id) {
         ScopeContext ctx = ScopeContextHolder.require();
         DepartmentTaskRow task = taskRepository.get(id);
-        assertOwnDept(task, ctx);
-        if (!ctx.isDeptHead()) {
-            throw new BizException(ErrorCode.SEC_NO_PERMISSION, "部門確認需部門負責人");
-        }
+        actionGuard.requireOwnDept(task.getOwnerDeptId());
+        actionGuard.requireDeptHead("部門確認需部門負責人");
         RentalOrderRow order = orderRepository.get(task.getOrderId());
         if (!OrderStatus.DISPATCHED.equals(order.getStatus())) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status",
                     "訂單狀態 " + order.getStatus() + " 不可部門確認");
         }
-        int roundNo = roundOf(task);
         if ("TOWING".equals(task.getTaskType()) && task.getPlannedAt() != null) {
             // X-06：与整张订单最早作业开始比较（不含已取消需求行）
             java.time.OffsetDateTime windowStart = orderRepository.earliestWindowStart(order.getId());
@@ -131,27 +135,16 @@ public class DepartmentTaskService {
                                 + " 人，實派 " + actual + " 人");
             }
         }
+        // 审批事实走 approval_task（四部门会签 4/4 才推进订单），department_task 仅执行记录
+        ApprovalTaskRow approvalTask = resolveApprovalTask(task);
+        // 若出现缺签，decide 会在提交后由监听器升级实例；此处不阻断执行记录落库
+        approvalService.decide(approvalTask.getId(), ApprovalDecision.APPROVED, null, null);
         if (!taskRepository.confirm(id, ctx.userId())) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "任務已被其他請求處理");
         }
         orderRepository.addTransition(order.getId(), OrderStatus.DISPATCHED, OrderStatus.DISPATCHED,
                 transitionCodeOf(task.getDeptCode()), ctx.userId(), task.getDeptCode(), null, "{}",
                 RequestContext.currentRequestId());
-
-        // 会签完成判定必须跨部门统计本轮全部任务（不能按 owner_dept_id 收窄）
-        if (taskRepository.countPendingAll(order.getId(), roundNo) == 0
-                && taskRepository.countAll(order.getId(), roundNo) > 0) {
-            for (AssignmentRow a : dispatchRepository.systemByOrder(order.getId())) {
-                if ("DISPATCHED".equals(a.getStatus())) {
-                    dispatchRepository.updateStatus(a.getId(), "DISPATCHED", "DEPT_CONFIRMED", ctx.userId());
-                }
-            }
-            orderRepository.updateStatus(order.getId(), OrderStatus.DISPATCHED, OrderStatus.READY,
-                    salesDeptId(ctx), ctx.userId(), order.getVersion());
-            orderRepository.addTransition(order.getId(), OrderStatus.DISPATCHED, OrderStatus.READY,
-                    OrderAction.DEPT_CONFIRM_ALL.transitionCode(), ctx.userId(), ctx.deptCode(),
-                    "四部門會簽完成", "{}", RequestContext.currentRequestId());
-        }
         return get(id);
     }
 
@@ -159,10 +152,8 @@ public class DepartmentTaskService {
     public OrderDtos.TaskView reject(UUID id, String reason) {
         ScopeContext ctx = ScopeContextHolder.require();
         DepartmentTaskRow task = taskRepository.get(id);
-        assertOwnDept(task, ctx);
-        if (!ctx.isDeptHead()) {
-            throw new BizException(ErrorCode.SEC_NO_PERMISSION, "部門駁回需部門負責人");
-        }
+        actionGuard.requireOwnDept(task.getOwnerDeptId());
+        actionGuard.requireDeptHead("部門駁回需部門負責人");
         if (reason == null || reason.isBlank()) {
             throw BizException.of(ErrorCode.BIZ_422_VALIDATION, "reason", "駁回必須填寫原因與建議調整項");
         }
@@ -170,34 +161,40 @@ public class DepartmentTaskService {
         if (!OrderStatus.DISPATCHED.equals(order.getStatus())) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "僅 DISPATCHED 可駁回");
         }
-        int roundNo = roundOf(task);
+        ApprovalTaskRow approvalTask = resolveApprovalTask(task);
+        // 执行记录先落 REJECTED 留证；审批事实由 ApprovalService 作废其余未决任务并回退订单
         if (!taskRepository.reject(id, reason, ctx.userId())) {
             throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "任務已被其他請求處理");
         }
-        // T17：本輪全部任務作廢（含已確認的，AC-11「其他部门确认记录作废」）
-        taskRepository.voidAllByOrderRound(order.getId(), roundNo, ctx.userId());
-        for (AssignmentRow a : dispatchRepository.systemByOrder(order.getId())) {
-            if ("DISPATCHED".equals(a.getStatus())) {
-                dispatchRepository.updateStatus(a.getId(), "DISPATCHED", "PENDING_REVIEW", ctx.userId());
-            }
-        }
-        orderRepository.updateStatus(order.getId(), OrderStatus.DISPATCHED, OrderStatus.ASSIGNED,
-                opsDeptId(ctx), ctx.userId(), order.getVersion());
-        orderRepository.addTransition(order.getId(), OrderStatus.DISPATCHED, OrderStatus.ASSIGNED,
-                OrderAction.DEPT_REJECT.transitionCode(), ctx.userId(), ctx.deptCode(), reason, "{}",
-                RequestContext.currentRequestId());
-        // 關閉本輪（下一輪由 T17a 重提開啟）
-        approvalRepository.rejectRound(order.getId(), roundNo, reason, ctx.userId());
+        approvalService.decide(approvalTask.getId(), ApprovalDecision.REJECTED, reason, null);
         return get(id);
     }
 
-    private int currentRoundNo(UUID orderId) {
-        ApprovalInstanceRow latest = approvalRepository.latest(orderId);
-        return latest == null ? 1 : latest.getRoundNo();
+    /** 部門執行記錄 → 對應的 approval_task（優先取建任務時寫入的外鍵）。 */
+    private ApprovalTaskRow resolveApprovalTask(DepartmentTaskRow task) {
+        if (task.getApprovalTaskId() != null) {
+            ApprovalTaskRow linked = approvalTasks.findRaw(task.getApprovalTaskId());
+            if (linked != null && "PENDING".equals(linked.getStatus())) {
+                return linked;
+            }
+        }
+        ApprovalInstanceRow instance = approvalInstances.findInFlight(ApprovalEngine.OBJECT_ORDER,
+                task.getOrderId(), ApprovalEngine.FLOW_ORDER_DISPATCH, ApprovalNode.AP_3_6.code());
+        if (instance == null) {
+            throw BizException.of(ErrorCode.BIZ_409_INSTANCE_CLOSED, "approval",
+                    "當前沒有在途的部門會簽，請刷新後重試");
+        }
+        ApprovalTaskRow fallback = approvalTasks.findByInstanceAndDept(instance.getId(), task.getDeptCode());
+        if (fallback == null || !"PENDING".equals(fallback.getStatus())) {
+            throw BizException.of(ErrorCode.BIZ_409_TASK_ALREADY_DECIDED, "status",
+                    "該部門審批任務已處理，請刷新");
+        }
+        return fallback;
     }
 
-    private int roundOf(DepartmentTaskRow task) {
-        return task.getRoundNo() == null ? 1 : task.getRoundNo();
+    private int currentRoundNo(UUID orderId) {
+        ApprovalInstanceRow latest = approvalInstances.latestByOrder(orderId);
+        return latest == null ? 1 : latest.getRoundNo();
     }
 
     /** 部門確認的遷移編號：T12 拖車 / T13 大樓 / T14 散喉 / T15 倉庫。 */
@@ -213,26 +210,6 @@ public class DepartmentTaskService {
                 return "T15";
             default:
                 return OrderAction.DEPT_CONFIRM.transitionCode();
-        }
-    }
-
-    private UUID opsDeptId(ScopeContext ctx) {
-        DepartmentRow ops = departmentRepository.findByCode("OPS");
-        return ops == null ? ctx.deptId() : ops.getId();
-    }
-
-    /** NB-01：會簽完成後訂單回到銷售部（報價/對賬責任人）。 */
-    private UUID salesDeptId(ScopeContext ctx) {
-        DepartmentRow sales = departmentRepository.findByCode("SALES");
-        return sales == null ? ctx.deptId() : sales.getId();
-    }
-
-    private void assertOwnDept(DepartmentTaskRow task, ScopeContext ctx) {
-        if (ctx.isAdmin()) {
-            return;
-        }
-        if (ctx.deptId() == null || !ctx.deptId().equals(task.getOwnerDeptId())) {
-            throw new BizException(ErrorCode.BIZ_422_NOT_DEPT_OF_TASK);
         }
     }
 

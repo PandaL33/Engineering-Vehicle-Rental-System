@@ -39,6 +39,12 @@ const router = createRouter({
           name: 'roles',
           component: () => import('@/views/RolesView.vue'),
           meta: { perm: 'org:manage' }
+        },
+        {
+          path: 'approvals',
+          name: 'approvals',
+          component: () => import('@/views/ApprovalsView.vue'),
+          meta: { perm: 'approval:read' }
         }
       ]
     },
