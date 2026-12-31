@@ -36,13 +36,14 @@ public class ApprovalRepository {
         return mapper.maxRound(orderId);
     }
 
-    public ApprovalInstanceRow submit(UUID orderId, int revisionSum, UUID actor, String changeSummary) {
+    /** 提交新一輪；revisionSum 存的是派工指紋（64 位），用於 T17a 判「有無實質變更」。 */
+    public ApprovalInstanceRow submit(UUID orderId, long fingerprint, UUID actor, String changeSummary) {
         ApprovalInstanceRow row = new ApprovalInstanceRow();
         row.setId(UuidV7.generate());
         row.setOrderId(orderId);
         row.setRoundNo(mapper.maxRound(orderId) + 1);
         row.setStatus("SUBMITTED");
-        row.setRevisionSum(revisionSum);
+        row.setRevisionSum(fingerprint);
         row.setSubmittedBy(actor);
         row.setChangeSummary(changeSummary);
         mapper.insert(row);

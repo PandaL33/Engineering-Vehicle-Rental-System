@@ -78,4 +78,31 @@ public interface BookingMapper {
             + " ORDER BY lower(b.occupied) ASC LIMIT 1")
     UUID nextSiteId(@Param("resourceType") String resourceType, @Param("resourceId") UUID resourceId,
                     @Param("at") String at);
+
+    /**
+     * 邻接探测（M-04 单向取大）：取紧邻在前的那笔占用的结束时刻与其派工的 after 缓冲。
+     * 返回 edge_epoch（秒）与 buffer_min；无邻接返回 null。
+     */
+    @Select("SELECT EXTRACT(EPOCH FROM upper(b.occupied))::bigint AS edge_epoch,"
+            + " COALESCE(a.buffer_after_min, 0) AS buffer_min"
+            + " FROM resource_booking b"
+            + " LEFT JOIN assignment a ON (a.pump_booking_id = b.id OR a.operator_booking_id = b.id)"
+            + " WHERE b.resource_type = #{resourceType} AND b.resource_id = #{resourceId}"
+            + " AND b.status <> 'RELEASED' AND upper(b.occupied) <= lower(CAST(#{window} AS tstzrange))"
+            + " ORDER BY upper(b.occupied) DESC LIMIT 1")
+    Map<String, Object> previousAdjacent(@Param("resourceType") String resourceType,
+                                         @Param("resourceId") UUID resourceId,
+                                         @Param("window") String window);
+
+    /** 紧邻在后的那笔占用的开始时刻与其派工的 before 缓冲。 */
+    @Select("SELECT EXTRACT(EPOCH FROM lower(b.occupied))::bigint AS edge_epoch,"
+            + " COALESCE(a.buffer_before_min, 0) AS buffer_min"
+            + " FROM resource_booking b"
+            + " LEFT JOIN assignment a ON (a.pump_booking_id = b.id OR a.operator_booking_id = b.id)"
+            + " WHERE b.resource_type = #{resourceType} AND b.resource_id = #{resourceId}"
+            + " AND b.status <> 'RELEASED' AND lower(b.occupied) >= upper(CAST(#{window} AS tstzrange))"
+            + " ORDER BY lower(b.occupied) ASC LIMIT 1")
+    Map<String, Object> nextAdjacent(@Param("resourceType") String resourceType,
+                                     @Param("resourceId") UUID resourceId,
+                                     @Param("window") String window);
 }

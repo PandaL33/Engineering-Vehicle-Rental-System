@@ -115,9 +115,16 @@ public interface PumpMapper {
             + " #{eventType}, #{reason}, #{refType}, #{refId}, #{changedBy})")
     int insertStatusLog(PumpStatusLogRow row);
 
-    @DataScope(resource = Resource.PUMP, perm = PermCode.PUMP_READ)
+    /** 狀態流水表無 pump 別名，可見性由服務層先校驗泵車本身（權限範圍到泵車為止）。 */
+    @NoDataScope("狀態流水跟隨泵車可見性，PumpRepository 已先校驗泵車")
     @Select("SELECT * FROM pump_status_log WHERE pump_id = #{pumpId} ORDER BY changed_at DESC LIMIT 50")
     List<PumpStatusLogRow> statusLog(@Param("pumpId") UUID pumpId);
+
+    /** 同一台泵車是否還有其它未結維修工單（避免一單完工就把車解鎖）。 */
+    @NoDataScope("維修工單歸屬校驗由服務層用泵車可見性保證")
+    @Select("SELECT count(*) FROM maintenance_order WHERE pump_id = #{pumpId} AND status = 'OPEN'"
+            + " AND id <> #{excludeId}")
+    int countOtherOpenMaintenance(@Param("pumpId") UUID pumpId, @Param("excludeId") UUID excludeId);
 
     @NoDataScope("型号为全局字典数据，随 pump:read 一起返回")
     @Select("SELECT * FROM pump_model WHERE is_active = true ORDER BY boom_length")

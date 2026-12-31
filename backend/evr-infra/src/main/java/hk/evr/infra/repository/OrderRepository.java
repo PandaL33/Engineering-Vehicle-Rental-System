@@ -106,6 +106,11 @@ public class OrderRepository {
         mapper.incrementReroute(id, actor);
     }
 
+    /** X-06：整張訂單最早作業開始（不含已取消需求行）。 */
+    public java.time.OffsetDateTime earliestWindowStart(UUID orderId) {
+        return mapper.earliestWindowStart(orderId);
+    }
+
     public List<OrderRequirementRow> requirements(UUID orderId) {
         get(orderId);
         return mapper.requirements(orderId);

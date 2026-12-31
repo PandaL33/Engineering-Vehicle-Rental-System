@@ -174,4 +174,9 @@ public class PumpRepository {
     public List<MaintenanceOrderRow> maintenanceList(UUID pumpId, String status, int page, int size) {
         return mapper.searchMaintenance(pumpId, status, size, (page - 1) * size);
     }
+
+    /** 該泵車除指定工單外是否還有未結（OPEN）維修。 */
+    public int countOtherOpenMaintenance(UUID pumpId, UUID excludeId) {
+        return mapper.countOtherOpenMaintenance(pumpId, excludeId);
+    }
 }

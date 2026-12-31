@@ -1,10 +1,12 @@
 package hk.evr.app;
 
+import hk.evr.app.api.dto.MasterDataDtos;
 import hk.evr.app.api.dto.OrderDtos;
 import hk.evr.app.config.StartupGuard;
 import hk.evr.app.service.DepartmentTaskService;
 import hk.evr.app.service.DispatchService;
 import hk.evr.app.service.OrderService;
+import hk.evr.app.service.PumpService;
 import hk.evr.common.errors.BizException;
 import hk.evr.common.errors.ErrorCode;
 import hk.evr.common.rbac.UserLevel;
@@ -123,6 +125,8 @@ class DispatchDbTest {
     private OperatorRepository operatorRepository;
     @Autowired
     private PumpRepository pumpRepository;
+    @Autowired
+    private PumpService pumpService;
     @Autowired
     private ShortageRepository shortageRepository;
     @Autowired
@@ -244,7 +248,7 @@ class DispatchDbTest {
 
     @Test
     @Order(5)
-    void overlappingSlotIsRejectedButBufferedAdjacentIsAllowed() {
+    void slotGapUsesSingleMaxBufferNotSum() {
         as(OPS_MEMBER);
         String first = newOrder("2027-02-04", SITE_OPEN, MODEL_46, 1, "09:00", "12:00");
         OrderDtos.AssignmentView assigned = assign(first, PUMP_101, OP_001, null);
@@ -256,10 +260,16 @@ class DispatchDbTest {
         String overlapping = newOrder("2027-02-04", SITE_OPEN, MODEL_46, 1, "10:00", "13:00");
         expectBiz(ErrorCode.BIZ_409_SLOT_CONFLICT, () -> assign(overlapping, PUMP_101, OP_001, null));
 
-        // 前一单占用到 12:30，后一单 13:00 起（自带 30 分钟前置缓冲到 12:30）→ 相邻不重叠
-        String adjacent = newOrder("2027-02-04", SITE_OPEN, MODEL_46, 1, "13:00", "16:00");
+        // 12:15 起：间隔 15 < max(前車 after 30, 本車 before 30) → 缓冲不足
+        String tight = newOrder("2027-02-04", SITE_OPEN, MODEL_46, 1, "12:15", "15:15");
+        expectBiz(ErrorCode.BIZ_409_SLOT_CONFLICT, () -> assign(tight, PUMP_101, OP_001, null));
+
+        // 12:30 起：间隔 30 = max(30, 30)；若前后相加（需 60）会被误拒（M-04 单向取大）
+        String adjacent = newOrder("2027-02-04", SITE_OPEN, MODEL_46, 1, "12:30", "15:30");
         OrderDtos.AssignmentView ok = assign(adjacent, PUMP_101, OP_001, null);
         assertThat(ok.getStatus()).isEqualTo("PENDING_REVIEW");
+        assertThat(ok.getBufferBeforeMin()).isEqualTo(30);
+        assertThat(ok.getBufferAfterMin()).isEqualTo(30);
     }
 
     // ---------------- 真实部门角色：订单详情 / 越权 ----------------
@@ -529,7 +539,78 @@ class DispatchDbTest {
     }
 
     @Test
-    @Order(14)
+    @Order(15)
+    void concurrentAssignDifferentPumpsOnSameRequirementKeepsSeqUnique() throws Exception {
+        as(OPS_MEMBER);
+        String orderId = newOrder("2027-02-16", SITE_OPEN, MODEL_46, 2, "08:00", "12:00");
+        OrderDtos.OrderView view = orderService.get(UUID.fromString(orderId));
+        String requirementId = view.getRequirements().get(0).getId().toString();
+
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<String>> futures = new ArrayList<>();
+            String[][] resources = {{PUMP_101, OP_001}, {PUMP_102, OP_003}};
+            for (String[] resource : resources) {
+                Callable<String> task = () -> {
+                    as(OPS_MEMBER);
+                    try {
+                        barrier.await(10, TimeUnit.SECONDS);
+                        OrderDtos.AssignRequest req = new OrderDtos.AssignRequest();
+                        req.setRequirementId(requirementId);
+                        req.setPumpId(resource[0]);
+                        req.setOperatorId(resource[1]);
+                        dispatchService.assign(req);
+                        return "OK";
+                    } catch (BizException e) {
+                        return e.errorCode().code();
+                    } finally {
+                        ScopeContextHolder.clear();
+                    }
+                };
+                futures.add(pool.submit(task));
+            }
+            for (Future<String> f : futures) {
+                assertThat(f.get(60, TimeUnit.SECONDS)).isEqualTo("OK");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        // 同一需求行两台车并发：seq_no 必须严格 1/2，不能撞 uq_assignment_seq
+        assertThat(jdbc.queryForList("SELECT seq_no FROM assignment WHERE requirement_id = ? ORDER BY seq_no",
+                Integer.class, UUID.fromString(requirementId))).containsExactly(1, 2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM assignment WHERE requirement_id = ?",
+                Integer.class, UUID.fromString(requirementId))).isEqualTo(2);
+    }
+
+    @Test
+    @Order(16)
+    void plannedMaintenanceInFutureDoesNotLockPump() {
+        // 维修归倉庫維修部（pump:* 均为 DEPT 范围，泵車属 WH 部门）
+        as(WH_HEAD);
+        // 未来维修：只占 booking，泵車仍可派（V-01 只对已开工维修锁车）
+        OffsetDateTime future = OffsetDateTime.now().plusDays(10);
+        MasterDataDtos.MaintenanceCreate planned = new MasterDataDtos.MaintenanceCreate();
+        planned.setPumpId(PUMP_105);
+        planned.setType("MAINTENANCE");
+        planned.setPlannedStart(future);
+        planned.setPlannedEnd(future.plusHours(4));
+        pumpService.createMaintenance(planned);
+        assertThat(pumpRepository.get(UUID.fromString(PUMP_105)).getAdminStatus()).isEqualTo("ACTIVE");
+
+        // 已到开工时间：立即锁车
+        OffsetDateTime started = OffsetDateTime.now().minusHours(1);
+        MasterDataDtos.MaintenanceCreate ongoing = new MasterDataDtos.MaintenanceCreate();
+        ongoing.setPumpId(PUMP_102);
+        ongoing.setType("REPAIR");
+        ongoing.setPlannedStart(started);
+        ongoing.setPlannedEnd(started.plusHours(4));
+        pumpService.createMaintenance(ongoing);
+        assertThat(pumpRepository.get(UUID.fromString(PUMP_102)).getAdminStatus()).isEqualTo("MAINTENANCE_LOCK");
+    }
+
+    @Test
+    @Order(17)
     void cancelReleasesEverythingAndBlocksFurtherDispatch() {
         as(OPS_MEMBER);
         String orderId = newOrder("2027-02-13", SITE_OPEN, MODEL_46, 1, "08:00", "12:00");

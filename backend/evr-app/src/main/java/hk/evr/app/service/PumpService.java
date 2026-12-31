@@ -198,7 +198,9 @@ public class PumpService {
         if ("DONE".equals(req.getStatus()) || "CANCELLED".equals(req.getStatus())) {
             bookingService.releaseMaintenance(id);
             PumpRow pump = pumpRepository.findRaw(row.getPumpId());
-            if (pump != null && "MAINTENANCE_LOCK".equals(pump.getAdminStatus())) {
+            // 同一台車可能有多張 OPEN 工單：只有全部結清才解鎖，否則維修中的車會被誤放回可派
+            boolean othersOpen = pump != null && pumpRepository.countOtherOpenMaintenance(pump.getId(), id) > 0;
+            if (pump != null && !othersOpen && "MAINTENANCE_LOCK".equals(pump.getAdminStatus())) {
                 pumpRepository.changeAdminStatus(pump.getId(), "MAINTENANCE_LOCK", "ACTIVE",
                         "維修完成/取消 " + row.getMoNo(), "MAINTENANCE", id, ctx.userId());
             }

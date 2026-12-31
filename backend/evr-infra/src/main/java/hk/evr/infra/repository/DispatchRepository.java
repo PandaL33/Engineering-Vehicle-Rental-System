@@ -55,10 +55,6 @@ public class DispatchRepository {
         return assignmentMapper.systemByOrder(orderId);
     }
 
-    public int revisionSum(UUID orderId) {
-        return assignmentMapper.revisionSum(orderId);
-    }
-
     /** 需求行级排号锁，避免 max(seq_no)+1 并发撞唯一键。 */
     public void lockRequirementSeq(UUID requirementId) {
         assignmentMapper.lockRequirementSeq(requirementId);
@@ -72,8 +68,8 @@ public class DispatchRepository {
         return assignmentMapper.countActiveByRequirement(requirementId);
     }
 
-    public int maxSeq(UUID requirementId, UUID pumpId) {
-        return assignmentMapper.maxSeq(requirementId, pumpId);
+    public int maxSeq(UUID requirementId) {
+        return assignmentMapper.maxSeq(requirementId);
     }
 
     public AssignmentRow create(AssignmentRow row, UUID actor) {
@@ -151,6 +147,16 @@ public class DispatchRepository {
 
     public UUID nextSiteId(String resourceType, UUID resourceId, String at) {
         return bookingMapper.nextSiteId(resourceType, resourceId, at);
+    }
+
+    /** 前邻接占用（结束时刻 + 该派工 after 缓冲），用于 M-04 单向取大间距判定。 */
+    public Map<String, Object> previousAdjacent(String resourceType, UUID resourceId, String window) {
+        return bookingMapper.previousAdjacent(resourceType, resourceId, window);
+    }
+
+    /** 后邻接占用（开始时刻 + 该派工 before 缓冲）。 */
+    public Map<String, Object> nextAdjacent(String resourceType, UUID resourceId, String window) {
+        return bookingMapper.nextAdjacent(resourceType, resourceId, window);
     }
 
     // ---------------- 駁喉工 ----------------

@@ -87,7 +87,8 @@ public interface OperatorMapper {
             + " WHERE id = #{o.id} AND version = #{o.version}")
     int update(@Param("o") OperatorRow row);
 
-    @DataScope(resource = Resource.OPERATOR, perm = PermCode.OPERATOR_READ)
+    /** 證件明細表無 operator 別名，可見性由服務層先校驗機手本身（權限範圍到機手為止）。 */
+    @NoDataScope("證件明細跟隨機手可見性，OperatorRepository 已先校驗機手")
     @Select("SELECT * FROM operator_license WHERE operator_id = #{operatorId} ORDER BY valid_to DESC")
     List<OperatorLicenseRow> licenses(@Param("operatorId") UUID operatorId);
 

@@ -55,14 +55,8 @@ public interface AssignmentMapper {
 
     /** 实质变更计数之和（AC-25：重提必须有变更）。 */
     @DataScope(resource = Resource.ASSIGNMENT, perm = PermCode.DISPATCH_READ)
-    @Select("SELECT COALESCE(sum(revision), 0) FROM assignment WHERE order_id = #{orderId}"
-            + " AND status NOT IN ('CANCELLED', 'RELEASED')")
-    int revisionSum(@Param("orderId") UUID orderId);
-
-    @DataScope(resource = Resource.ASSIGNMENT, perm = PermCode.DISPATCH_READ)
-    @Select("SELECT COALESCE(max(seq_no), 0) FROM assignment WHERE requirement_id = #{requirementId}"
-            + " AND pump_id = #{pumpId}")
-    int maxSeq(@Param("requirementId") UUID requirementId, @Param("pumpId") UUID pumpId);
+    @Select("SELECT COALESCE(max(seq_no), 0) FROM assignment WHERE requirement_id = #{requirementId}")
+    int maxSeq(@Param("requirementId") UUID requirementId);
 
     /** 需求行级排号锁：消除 max(seq_no)+1 的并发撞唯一键。 */
     @NoDataScope("pg_advisory_xact_lock 只取事务锁，不返回业务数据")

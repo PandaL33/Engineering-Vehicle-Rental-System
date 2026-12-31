@@ -20,7 +20,8 @@ public class ApprovalInstanceRow {
     private UUID orderId;
     private Integer roundNo;
     private String status;
-    private Integer revisionSum;
+    /** T17a 派工指紋（64 位），非累加計數。 */
+    private Long revisionSum;
     private UUID submittedBy;
     private OffsetDateTime submittedAt;
     private UUID completedBy;

@@ -114,8 +114,8 @@ public class DepartmentTaskService {
         }
         int roundNo = roundOf(task);
         if ("TOWING".equals(task.getTaskType()) && task.getPlannedAt() != null) {
-            java.time.OffsetDateTime windowStart = orderRepository.requirements(order.getId()).stream()
-                    .map(OrderRequirementRow::getWindowStartAt).min(java.time.OffsetDateTime::compareTo).orElse(null);
+            // X-06：与整张订单最早作业开始比较（不含已取消需求行）
+            java.time.OffsetDateTime windowStart = orderRepository.earliestWindowStart(order.getId());
             if (windowStart != null && task.getPlannedAt().isAfter(windowStart)) {
                 throw BizException.of(ErrorCode.BIZ_422_X06_TOW_TIME_CONFLICT, "plannedAt",
                         "拖車時間 " + task.getPlannedAt() + " 晚於作業開始 " + windowStart);
@@ -147,7 +147,7 @@ public class DepartmentTaskService {
                 }
             }
             orderRepository.updateStatus(order.getId(), OrderStatus.DISPATCHED, OrderStatus.READY,
-                    opsDeptId(ctx), ctx.userId(), order.getVersion());
+                    salesDeptId(ctx), ctx.userId(), order.getVersion());
             orderRepository.addTransition(order.getId(), OrderStatus.DISPATCHED, OrderStatus.READY,
                     OrderAction.DEPT_CONFIRM_ALL.transitionCode(), ctx.userId(), ctx.deptCode(),
                     "四部門會簽完成", "{}", RequestContext.currentRequestId());
@@ -219,6 +219,12 @@ public class DepartmentTaskService {
     private UUID opsDeptId(ScopeContext ctx) {
         DepartmentRow ops = departmentRepository.findByCode("OPS");
         return ops == null ? ctx.deptId() : ops.getId();
+    }
+
+    /** NB-01：會簽完成後訂單回到銷售部（報價/對賬責任人）。 */
+    private UUID salesDeptId(ScopeContext ctx) {
+        DepartmentRow sales = departmentRepository.findByCode("SALES");
+        return sales == null ? ctx.deptId() : sales.getId();
     }
 
     private void assertOwnDept(DepartmentTaskRow task, ScopeContext ctx) {

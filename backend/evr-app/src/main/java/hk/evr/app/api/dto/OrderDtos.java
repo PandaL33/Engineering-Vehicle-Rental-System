@@ -256,7 +256,8 @@ public final class OrderDtos {
         private String orderNo;
         private String status;
         private Integer roundNo;
-        private Integer revisionSum;
+        /** 派工內容指紋（64 位），非累加計數。 */
+        private Long revisionSum;
     }
 
     @Data

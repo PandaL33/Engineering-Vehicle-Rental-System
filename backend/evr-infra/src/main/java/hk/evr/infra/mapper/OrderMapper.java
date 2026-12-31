@@ -102,6 +102,12 @@ public interface OrderMapper {
             + " updated_by = #{actor}, version = version + 1 WHERE id = #{id}")
     int incrementReroute(@Param("id") UUID id, @Param("actor") UUID actor);
 
+    /** X-06：整張訂單最早作業開始（不含已取消需求行），拖車時序校驗用。 */
+    @NoDataScope("拖車時序校驗需跨需求行取整單最小窗口，服務層已校驗本部門任務歸屬")
+    @Select("SELECT min(window_start_at) FROM order_requirement"
+            + " WHERE order_id = #{orderId} AND status <> 'CANCELLED'")
+    java.time.OffsetDateTime earliestWindowStart(@Param("orderId") UUID orderId);
+
     @NoDataScope("流水由服務層在已完成權限校驗後寫入（append-only）")
     @Insert("INSERT INTO order_state_transition (id, order_id, from_status, to_status, action_code, actor_id,"
             + " actor_dept, reason, payload, request_id) VALUES (#{id}, #{orderId}, #{fromStatus}, #{toStatus},"
