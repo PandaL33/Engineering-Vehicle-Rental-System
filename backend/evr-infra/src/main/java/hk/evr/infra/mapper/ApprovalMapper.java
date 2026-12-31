@@ -45,6 +45,12 @@ public interface ApprovalMapper {
     @Select("SELECT COALESCE(max(round_no), 0) FROM approval_instance WHERE order_id = #{orderId}")
     int maxRoundByOrder(@Param("orderId") UUID orderId);
 
+    /** 单据对象维度轮次（AP-7～AP-10）：同对象同节点重提时递增。 */
+    @Select("SELECT COALESCE(max(round_no), 0) FROM approval_instance WHERE object_type = #{objectType}"
+            + " AND object_id = #{objectId} AND node_code = #{nodeCode}")
+    int maxRoundByObject(@Param("objectType") String objectType, @Param("objectId") UUID objectId,
+                         @Param("nodeCode") String nodeCode);
+
     @Select("SELECT * FROM approval_instance WHERE order_id = #{orderId}"
             + " ORDER BY round_no DESC, submitted_at DESC LIMIT 1")
     ApprovalInstanceRow latestByOrder(@Param("orderId") UUID orderId);

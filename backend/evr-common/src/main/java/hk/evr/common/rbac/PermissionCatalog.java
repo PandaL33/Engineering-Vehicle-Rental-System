@@ -88,6 +88,39 @@ public final class PermissionCatalog {
         register(PermCode.APPROVAL_DECIDE, "M3", "審批通過/駁回",
                 ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
         register(PermCode.APPROVAL_RESUME, "M3", "會簽升級後恢復（重派）", ScopeType.DEPT, ScopeType.ALL);
+
+        // ---- M4 施工單 / 報價 / 銷售訂單 / 發票（§3.6 / §3.7 / §7.5） ----
+        register(PermCode.WORKSHEET_READ, "M5", "施工單檢視",
+                ScopeType.SELF_OPERATOR, ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.WORKSHEET_CREATE, "M5", "施工單錄入", ScopeType.SELF_OPERATOR, ScopeType.DEPT);
+        register(PermCode.WORKSHEET_UPDATE, "M5", "施工單編輯（草稿/駁回補錄）",
+                ScopeType.SELF_OPERATOR, ScopeType.DEPT);
+        register(PermCode.WORKSHEET_SUBMIT, "M5", "施工單提交審核", ScopeType.SELF_OPERATOR, ScopeType.DEPT);
+        register(PermCode.WORKSHEET_APPROVE, "M5", "施工單審核（AP-7）", ScopeType.DEPT);
+        register(PermCode.WORKSHEET_REOPEN, "M5", "施工單重開（管理者）", ScopeType.ALL);
+        register(PermCode.MATERIAL_READ, "M5", "材料主數據檢視", ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.ATTACHMENT_READ, "M5", "附件檢視",
+                ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.ATTACHMENT_UPLOAD, "M5", "附件上傳", ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.QUOTATION_READ, "M5", "報價單檢視",
+                ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.QUOTATION_CREATE, "M5", "報價單建立", ScopeType.DEPT);
+        register(PermCode.QUOTATION_UPDATE, "M5", "報價單編輯", ScopeType.DEPT);
+        register(PermCode.QUOTATION_APPROVE, "M5", "報價單審核（AP-8）", ScopeType.DEPT);
+        register(PermCode.FIN_SO_READ, "M5", "財務銷售訂單檢視",
+                ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.FIN_SO_CREATE, "M5", "財務銷售訂單建立", ScopeType.DEPT);
+        register(PermCode.FIN_SO_APPROVE, "M5", "財務銷售訂單審核（AP-9）", ScopeType.DEPT);
+        register(PermCode.INVOICE_READ, "M5", "發票檢視",
+                ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.INVOICE_CREATE, "M5", "發票一鍵開立", ScopeType.DEPT);
+        register(PermCode.INVOICE_SIGN, "M5", "發票簽名留底", ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.INVOICE_APPROVE, "M5", "發票審核（AP-10）", ScopeType.DEPT);
+        register(PermCode.INVOICE_SEND, "M5", "發票發送客戶", ScopeType.DEPT);
+        register(PermCode.INVOICE_VOID, "M5", "發票作廢（保留號碼）", ScopeType.DEPT);
+        register(PermCode.PAYMENT_READ, "M6", "收款檢視（佔位）", ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.PAYMENT_CREATE, "M6", "收款登記（佔位）", ScopeType.DEPT);
+        register(PermCode.CREDITNOTE_CREATE, "M6", "貸項通知（佔位）", ScopeType.DEPT);
     }
 
     private PermissionCatalog() {

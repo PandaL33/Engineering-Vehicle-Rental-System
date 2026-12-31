@@ -62,6 +62,11 @@ public class ApprovalInstanceRepository {
         return mapper.maxRoundByOrder(orderId);
     }
 
+    /** 单据对象维度轮次（AP-7～AP-10）。 */
+    public int maxRoundByObject(String objectType, UUID objectId, String nodeCode) {
+        return mapper.maxRoundByObject(objectType, objectId, nodeCode);
+    }
+
     /**
      * M-10 幂等建实例：先查在途，命中即返回既有实例；并发撞唯一键时回查一次，
      * 仍无在途实例说明是「同对象+同节点+同轮次」的重复提交 → 409 而不是 500。

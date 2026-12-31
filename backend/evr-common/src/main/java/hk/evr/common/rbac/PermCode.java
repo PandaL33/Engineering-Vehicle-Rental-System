@@ -48,6 +48,33 @@ public final class PermCode {
     public static final String APPROVAL_DECIDE = "approval:decide";
     public static final String APPROVAL_RESUME = "approval:resume";
 
+    // ---- M4 施工單 / 報價 / 銷售訂單 / 發票（方案 §3.6 / §3.7 / §7.5） ----
+    public static final String WORKSHEET_READ = "worksheet:read";
+    public static final String WORKSHEET_CREATE = "worksheet:create";
+    public static final String WORKSHEET_UPDATE = "worksheet:update";
+    public static final String WORKSHEET_SUBMIT = "worksheet:submit";
+    public static final String WORKSHEET_APPROVE = "worksheet:approve";
+    public static final String WORKSHEET_REOPEN = "worksheet:reopen";
+    public static final String MATERIAL_READ = "material:read";
+    public static final String ATTACHMENT_READ = "attachment:read";
+    public static final String ATTACHMENT_UPLOAD = "attachment:upload";
+    public static final String QUOTATION_READ = "quotation:read";
+    public static final String QUOTATION_CREATE = "quotation:create";
+    public static final String QUOTATION_UPDATE = "quotation:update";
+    public static final String QUOTATION_APPROVE = "quotation:approve";
+    public static final String FIN_SO_READ = "finso:read";
+    public static final String FIN_SO_CREATE = "finso:create";
+    public static final String FIN_SO_APPROVE = "finso:approve";
+    public static final String INVOICE_READ = "invoice:read";
+    public static final String INVOICE_CREATE = "invoice:create";
+    public static final String INVOICE_SIGN = "invoice:sign";
+    public static final String INVOICE_APPROVE = "invoice:approve";
+    public static final String INVOICE_SEND = "invoice:send";
+    public static final String INVOICE_VOID = "invoice:void";
+    public static final String PAYMENT_READ = "payment:read";
+    public static final String PAYMENT_CREATE = "payment:create";
+    public static final String CREDITNOTE_CREATE = "creditnote:create";
+
     private PermCode() {
     }
 }

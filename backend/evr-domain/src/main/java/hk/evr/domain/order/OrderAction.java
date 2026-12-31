@@ -52,7 +52,27 @@ public enum OrderAction {
 
     /** T16 四部门全部确认（系统推进）→ 任务齐备。 */
     DEPT_CONFIRM_ALL("T16", "DEPT_CONFIRM_ALL", "system",
-            set(OrderStatus.DISPATCHED), OrderStatus.READY);
+            set(OrderStatus.DISPATCHED), OrderStatus.READY),
+
+    /** T20 施工單全部提交（系统推进）→ 待审核。 */
+    WORKSHEET_SUBMIT("T20", "WORKSHEET_SUBMIT", "worksheet:submit",
+            set(OrderStatus.READY), OrderStatus.WS_SUBMITTED),
+
+    /** T21 施工單全部审核通过（系统推进）→ 可报价。 */
+    WORKSHEET_APPROVE("T21", "WORKSHEET_APPROVE", "worksheet:approve",
+            set(OrderStatus.WS_SUBMITTED), OrderStatus.WS_APPROVED),
+
+    /** T22 报价通过（AP-8）→ 报价完成。 */
+    QUOTATION_APPROVE("T22", "QUOTATION_APPROVE", "quotation:approve",
+            set(OrderStatus.WS_APPROVED), OrderStatus.QUOTE_DONE),
+
+    /** T23 财务销售订单通过（AP-9）→ 可开票。 */
+    FIN_SO_APPROVE("T23", "FIN_SO_APPROVE", "finso:approve",
+            set(OrderStatus.QUOTE_DONE), OrderStatus.SO_DONE),
+
+    /** T24 Invoice 审批通过（AP-10）→ 已开票。 */
+    INVOICE_APPROVE("T24", "INVOICE_APPROVE", "invoice:approve",
+            set(OrderStatus.SO_DONE), OrderStatus.INVOICE_ISSUED);
 
     private final String transitionCode;
     private final String action;

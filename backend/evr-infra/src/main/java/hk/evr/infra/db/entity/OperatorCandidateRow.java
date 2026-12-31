@@ -30,7 +30,8 @@ public class OperatorCandidateRow {
     private Boolean okH03License;
     private Boolean okH04Time;
     private Boolean okH05Status;
-    /** M2 遗留：衝突類型 OVERLAP / GAP 與所需、實際間隔（分鐘）。 */
+    /** 原始时间窗是否被真实重叠；GAP 由 requiredGapMin 与 actualGapMin 判定。 */
+    private Boolean rawOverlap;
     private String conflictType;
     private Integer requiredGapMin;
     private BigDecimal actualGapMin;

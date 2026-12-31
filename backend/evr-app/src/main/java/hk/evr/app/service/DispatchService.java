@@ -181,10 +181,13 @@ public class DispatchService {
         v.setSizeClass(row.getSizeClass());
         v.setAdminStatus(row.getAdminStatus());
         v.setInspectionExpiry(row.getInspectionExpiry());
+        Integer actualGap = toMinutes(row.getActualGapMin());
+        String conflictType = conflictTypeOf(row.getRawOverlap(), row.getRequiredGapMin(), actualGap);
+        boolean timeOk = conflictType == null;
         List<OrderDtos.CheckView> checks = new ArrayList<>();
         checks.add(check(DispatchConstraint.V01, Boolean.TRUE.equals(row.getOkV01Usable()), null));
-        checks.add(check(DispatchConstraint.V02, Boolean.TRUE.equals(row.getOkV02Time()),
-                row.getConflictOrderNo() == null ? null : "與訂單 " + row.getConflictOrderNo() + " 重疊"));
+        checks.add(check(DispatchConstraint.V02, timeOk, conflictReason(conflictType, row.getConflictOrderNo(),
+                row.getRequiredGapMin(), actualGap)));
         checks.add(check(DispatchConstraint.V03, Boolean.TRUE.equals(row.getOkV03Model()), null));
         checks.add(check(DispatchConstraint.V04, Boolean.TRUE.equals(row.getOkV04Footprint()), null));
         checks.add(check(DispatchConstraint.V05, Boolean.TRUE.equals(row.getOkV05Chassis()), null));
@@ -194,10 +197,34 @@ public class DispatchService {
         v.setNextBusyAt(row.getNextBusyAt());
         v.setConflictOrderNo(row.getConflictOrderNo());
         v.setConflictWindow(row.getConflictWindow());
-        v.setConflictType(row.getConflictType());
+        v.setConflictType(conflictType);
         v.setRequiredGapMin(row.getRequiredGapMin());
-        v.setActualGapMin(toMinutes(row.getActualGapMin()));
+        v.setActualGapMin(actualGap);
         return v;
+    }
+
+    /**
+     * 冲突判定统一走 requiredGapMin：
+     * 实重叠 → OVERLAP（硬阻断）；间隔不足 → GAP（默认 409，负责人填原因可放行）；否则无冲突。
+     */
+    private String conflictTypeOf(Boolean rawOverlap, Integer required, Integer actual) {
+        if (Boolean.TRUE.equals(rawOverlap)) {
+            return "OVERLAP";
+        }
+        if (actual != null && required != null && actual < required) {
+            return "GAP";
+        }
+        return null;
+    }
+
+    private String conflictReason(String conflictType, String conflictOrderNo, Integer required, Integer actual) {
+        if (conflictType == null) {
+            return null;
+        }
+        if ("OVERLAP".equals(conflictType)) {
+            return conflictOrderNo == null ? "時間與既有任務重疊" : "與訂單 " + conflictOrderNo + " 時間重疊";
+        }
+        return "與前後任務間隔不足（需 " + required + " 分鐘，實際 " + actual + " 分鐘）";
     }
 
     private OrderDtos.OperatorCandidateView toOperatorCandidate(OperatorCandidateRow row, SiteRow site) {
@@ -210,10 +237,13 @@ public class DispatchService {
         double distance = haversineKm(site.getGeoLat(), site.getGeoLng(), row.getHomeGeoLat(), row.getHomeGeoLng());
         v.setDistanceKm(Double.isNaN(distance) ? null : Math.round(distance * 10) / 10.0);
         List<OrderDtos.CheckView> checks = new ArrayList<>();
+        Integer actualGap = toMinutes(row.getActualGapMin());
+        String conflictType = conflictTypeOf(row.getRawOverlap(), row.getRequiredGapMin(), actualGap);
         checks.add(check(DispatchConstraint.H01, Boolean.TRUE.equals(row.getOkH01Level()), null));
         checks.add(check(DispatchConstraint.H02, Boolean.TRUE.equals(row.getOkH02Blacklist()), null));
         checks.add(check(DispatchConstraint.H03, Boolean.TRUE.equals(row.getOkH03License()), null));
-        checks.add(check(DispatchConstraint.H04, Boolean.TRUE.equals(row.getOkH04Time()), null));
+        checks.add(check(DispatchConstraint.H04, conflictType == null,
+                conflictReason(conflictType, null, row.getRequiredGapMin(), actualGap)));
         checks.add(check(DispatchConstraint.H05, Boolean.TRUE.equals(row.getOkH05Status()),
                 "AVAILABLE".equals(row.getStatus()) ? null : "狀態 " + row.getStatus()));
         v.setChecks(checks);
@@ -222,9 +252,9 @@ public class DispatchService {
         double distanceScore = Double.isNaN(distance) ? 0.5 : Math.max(0, 1 - distance / 30.0);
         double levelScore = "BIG".equals(row.getLevel()) ? 1.0 : 0.8;
         v.setScore(Math.round((0.6 * skill + 0.25 * distanceScore + 0.15 * levelScore) * 100) / 100.0);
-        v.setConflictType(row.getConflictType());
+        v.setConflictType(conflictType);
         v.setRequiredGapMin(row.getRequiredGapMin());
-        v.setActualGapMin(toMinutes(row.getActualGapMin()));
+        v.setActualGapMin(actualGap);
         return v;
     }
 

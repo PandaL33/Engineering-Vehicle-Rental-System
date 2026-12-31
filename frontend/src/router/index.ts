@@ -45,6 +45,50 @@ const router = createRouter({
           name: 'approvals',
           component: () => import('@/views/ApprovalsView.vue'),
           meta: { perm: 'approval:read' }
+        },
+        {
+          path: 'worksheets',
+          name: 'worksheets',
+          component: () => import('@/views/WorksheetsView.vue'),
+          meta: { perm: 'worksheet:read' }
+        },
+        {
+          path: 'billing/quotations',
+          name: 'quotations',
+          component: () => import('@/views/QuotationsView.vue'),
+          meta: { perm: 'quotation:read' }
+        },
+        {
+          path: 'billing/invoices',
+          name: 'invoices',
+          component: () => import('@/views/InvoicesView.vue'),
+          meta: { perm: 'invoice:read' }
+        }
+      ]
+    },
+    {
+      // 移动端独立布局（手機填寫施工單 / 待辦）
+      path: '/m',
+      component: () => import('@/layouts/MobileLayout.vue'),
+      children: [
+        { path: '', redirect: '/m/tasks' },
+        {
+          path: 'tasks',
+          name: 'mobile-tasks',
+          component: () => import('@/views/mobile/MobileTasksView.vue'),
+          meta: { perm: 'worksheet:read' }
+        },
+        {
+          path: 'worksheet/:assignmentId',
+          name: 'mobile-worksheet',
+          component: () => import('@/views/mobile/MobileWorksheetView.vue'),
+          meta: { perm: 'worksheet:read' }
+        },
+        {
+          path: 'approvals',
+          name: 'mobile-approvals',
+          component: () => import('@/views/mobile/MobileApprovalsView.vue'),
+          meta: { perm: 'approval:read' }
         }
       ]
     },

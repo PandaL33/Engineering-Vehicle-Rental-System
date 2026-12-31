@@ -36,7 +36,8 @@ public class PumpCandidateRow {
     private OffsetDateTime nextBusyAt;
     private String conflictOrderNo;
     private String conflictWindow;
-    /** M2 遗留：衝突類型 OVERLAP（實重疊，硬阻斷）/ GAP（間隔不足，默認 409 + 負責人可放行）。 */
+    /** 原始时间窗是否被已占用区间真实重叠（硬阻断）；GAP 与否由 requiredGapMin 与 actualGapMin 判定。 */
+    private Boolean rawOverlap;
     private String conflictType;
     private Integer requiredGapMin;
     private BigDecimal actualGapMin;

@@ -22,10 +22,19 @@ public class ApprovalSlaProperties {
     private int ap2Hours = 4;
     /** 四部门并行会签时长（小时），默认 2。 */
     private int countersignHours = 2;
+    /** 单据单审（AP-7～AP-10）时长（小时），默认 8。 */
+    private int documentHours = 8;
 
     /** 节点对应的 SLA 时长；非正数视为未配置，回退节点默认值。 */
     public int hoursFor(ApprovalNode node) {
-        int configured = node == ApprovalNode.AP_2 ? ap2Hours : countersignHours;
+        int configured;
+        if (node == ApprovalNode.AP_2) {
+            configured = ap2Hours;
+        } else if (node.mode() == hk.evr.domain.workflow.ApprovalMode.COUNTERSIGN) {
+            configured = countersignHours;
+        } else {
+            configured = documentHours;
+        }
         return configured > 0 ? configured : node.defaultSlaHours();
     }
 
@@ -43,5 +52,13 @@ public class ApprovalSlaProperties {
 
     public void setCountersignHours(int countersignHours) {
         this.countersignHours = countersignHours;
+    }
+
+    public int getDocumentHours() {
+        return documentHours;
+    }
+
+    public void setDocumentHours(int documentHours) {
+        this.documentHours = documentHours;
     }
 }

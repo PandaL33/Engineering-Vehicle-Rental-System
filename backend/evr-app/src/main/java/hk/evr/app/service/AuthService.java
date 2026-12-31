@@ -161,6 +161,18 @@ public class AuthService {
         if (ctx.hasPermission(PermCode.APPROVAL_READ)) {
             menus.add(new AuthDtos.MenuView("approvals", "待辦中心", "/approvals", PermCode.APPROVAL_READ));
         }
+        if (ctx.hasPermission(PermCode.WORKSHEET_READ)) {
+            menus.add(new AuthDtos.MenuView("worksheets", "施工單", "/worksheets", PermCode.WORKSHEET_READ));
+            menus.add(new AuthDtos.MenuView("mobile.tasks", "我的任務（手機）", "/m", PermCode.WORKSHEET_READ));
+        }
+        if (ctx.hasPermission(PermCode.QUOTATION_READ)) {
+            menus.add(new AuthDtos.MenuView("quotations", "報價單", "/billing/quotations",
+                    PermCode.QUOTATION_READ));
+        }
+        if (ctx.hasPermission(PermCode.FIN_SO_READ) || ctx.hasPermission(PermCode.INVOICE_READ)) {
+            menus.add(new AuthDtos.MenuView("invoices", "發票 / 銷售訂單", "/billing/invoices",
+                    ctx.hasPermission(PermCode.INVOICE_READ) ? PermCode.INVOICE_READ : PermCode.FIN_SO_READ));
+        }
         return menus;
     }
 

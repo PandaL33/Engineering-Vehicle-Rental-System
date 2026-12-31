@@ -23,7 +23,23 @@ public enum ApprovalNode {
 
     /** AP-3~6：拖车/大楼/散喉/仓库维修四部门并行会签（S6 → S7），任一驳回回 S5。 */
     AP_3_6("AP-3~6", ApprovalMode.COUNTERSIGN, ApprovalQuorum.ALL, 2, "DEPT_HEAD",
-            List.of("TOW", "BLD", "HOSE", "WH"), "S5");
+            List.of("TOW", "BLD", "HOSE", "WH"), "S5"),
+
+    /** AP-7：Operation 负责人审核施工單（PENDING → APPROVED，驳回回 DRAFT 供补录）。 */
+    AP_7("AP-7", ApprovalMode.SEQUENTIAL, ApprovalQuorum.ALL, 8, "DEPT_HEAD",
+            List.of("OPS"), "DRAFT"),
+
+    /** AP-8：销售负责人审核报价单（PENDING → APPROVED，驳回回 DRAFT）。 */
+    AP_8("AP-8", ApprovalMode.SEQUENTIAL, ApprovalQuorum.ALL, 8, "DEPT_HEAD",
+            List.of("SALES"), "DRAFT"),
+
+    /** AP-9：财务负责人审核销售订单（金额差异必须为 0 才可过审）。 */
+    AP_9("AP-9", ApprovalMode.SEQUENTIAL, ApprovalQuorum.ALL, 8, "DEPT_HEAD",
+            List.of("FIN"), "DRAFT"),
+
+    /** AP-10：财务负责人审核 Invoice（通过时取号并置 ISSUED）。 */
+    AP_10("AP-10", ApprovalMode.SEQUENTIAL, ApprovalQuorum.ALL, 8, "DEPT_HEAD",
+            List.of("FIN"), "DRAFT");
 
     private final String code;
     private final ApprovalMode mode;

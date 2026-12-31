@@ -73,6 +73,8 @@ public class ApprovalService {
     private final OutboxMapper outboxMapper;
     private final ApplicationEventPublisher events;
     private final ObjectMapper objectMapper;
+    /** 单据审批处理器（AP-7～AP-10）；ORDER 仍走本类的会签/单审逻辑。 */
+    private final Map<String, ApprovalObjectHandler> objectHandlers = new LinkedHashMap<>();
 
     public ApprovalService(ApprovalInstanceRepository instances, ApprovalTaskRepository taskRepository,
                            OrderRepository orderRepository, DispatchRepository dispatchRepository,
@@ -80,7 +82,8 @@ public class ApprovalService {
                            DepartmentRepository departmentRepository, ApproverResolver approvers,
                            ActionGuard actionGuard, DepartmentTaskGuards departmentTaskGuards,
                            ApprovalSlaProperties sla, OutboxMapper outboxMapper,
-                           ApplicationEventPublisher events, ObjectMapper objectMapper) {
+                           ApplicationEventPublisher events, ObjectMapper objectMapper,
+                           List<ApprovalObjectHandler> handlers) {
         this.instances = instances;
         this.taskRepository = taskRepository;
         this.orderRepository = orderRepository;
@@ -94,6 +97,9 @@ public class ApprovalService {
         this.outboxMapper = outboxMapper;
         this.events = events;
         this.objectMapper = objectMapper;
+        for (ApprovalObjectHandler handler : handlers) {
+            objectHandlers.put(handler.objectType(), handler);
+        }
     }
 
     // ---------------- 待办与详情 ----------------
@@ -143,6 +149,11 @@ public class ApprovalService {
             throw BizException.of(ErrorCode.BIZ_422_VALIDATION, "note", "駁回必須填寫原因與建議調整項");
         }
         boolean countersign = "COUNTERSIGN".equals(instance.getMode());
+        // 单据对象（AP-7～AP-10）走处理器：通过前的业务校验必须在落审批事实之前（同 B-1）
+        ApprovalObjectHandler objectHandler = handlerOf(instance);
+        if (objectHandler != null && decision == ApprovalDecision.APPROVED) {
+            objectHandler.beforeApprove(instance.getObjectId(), ctx);
+        }
         // B-1：X-06/X-07 等业务校验必须在落审批事实之前执行，否则从待办中心一键通过可绕过部门校验
         List<DepartmentTaskRow> executionRecords = List.of();
         if (countersign && decision == ApprovalDecision.APPROVED) {
@@ -166,6 +177,9 @@ public class ApprovalService {
                 applyCountersignReject(instance, note, ctx);
             }
             instances.close(instance.getId(), "REJECTED", note, ctx.userId());
+            if (objectHandler != null) {
+                objectHandler.onRejected(instance.getObjectId(), instance.getRoundNo(), note, ctx);
+            }
             ApprovalCounts counts = taskRepository.counts(instance.getId(), instance.getExpectedTaskCount());
             return new DecideResult(instance.getId(), instance.getOrderId(), instance.getNodeCode(),
                     instance.getMode(), "REJECTED", counts, false);
@@ -177,6 +191,9 @@ public class ApprovalService {
                 applyCountersignApprove(instance, ctx);
             }
             instances.close(instance.getId(), "APPROVED", null, ctx.userId());
+            if (objectHandler != null) {
+                objectHandler.onApproved(instance.getObjectId(), instance.getRoundNo(), ctx);
+            }
             return new DecideResult(instance.getId(), instance.getOrderId(), instance.getNodeCode(),
                     instance.getMode(), "APPROVED", counts, false);
         }
@@ -246,6 +263,18 @@ public class ApprovalService {
         orderRepository.addTransition(order.getId(), OrderStatus.DISPATCHED, OrderStatus.ASSIGNED,
                 OrderAction.DEPT_REJECT.transitionCode(), ctx.userId(), ctx.deptCode(), reason, "{}",
                 RequestContext.currentRequestId());
+    }
+
+    /** 取单据处理器；ORDER 返回 null（沿用会签/单审逻辑），未注册类型直接失败而不是静默跳过。 */
+    private ApprovalObjectHandler handlerOf(ApprovalInstanceRow instance) {
+        if (ApprovalEngine.OBJECT_ORDER.equals(instance.getObjectType())) {
+            return null;
+        }
+        ApprovalObjectHandler handler = objectHandlers.get(instance.getObjectType());
+        if (handler == null) {
+            throw new IllegalStateException("未註冊審批處理器：" + instance.getObjectType());
+        }
+        return handler;
     }
 
     // ---------------- 升级与恢复 ----------------
