@@ -1,26 +1,20 @@
 package hk.evr.app.service;
 
 import hk.evr.app.api.dto.OrderDtos;
-import hk.evr.common.api.RequestContext;
 import hk.evr.common.errors.BizException;
 import hk.evr.common.errors.ErrorCode;
 import hk.evr.common.scope.ScopeContext;
 import hk.evr.common.scope.ScopeContextHolder;
-import hk.evr.domain.dispatch.DispatchConstraint;
-import hk.evr.domain.order.OrderAction;
 import hk.evr.domain.order.OrderStatus;
 import hk.evr.infra.db.entity.ApprovalInstanceRow;
 import hk.evr.infra.db.entity.ApprovalTaskRow;
-import hk.evr.infra.db.entity.AssignmentRow;
 import hk.evr.infra.db.entity.DepartmentTaskRow;
-import hk.evr.infra.db.entity.OrderRequirementRow;
 import hk.evr.infra.db.entity.RentalOrderRow;
 import hk.evr.domain.workflow.ApprovalDecision;
 import hk.evr.domain.workflow.ApprovalNode;
 import hk.evr.infra.repository.ApprovalInstanceRepository;
 import hk.evr.infra.repository.ApprovalTaskRepository;
 import hk.evr.infra.repository.DepartmentTaskRepository;
-import hk.evr.infra.repository.DispatchRepository;
 import hk.evr.infra.repository.OrderRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,19 +40,16 @@ public class DepartmentTaskService {
 
     private final DepartmentTaskRepository taskRepository;
     private final OrderRepository orderRepository;
-    private final DispatchRepository dispatchRepository;
     private final ApprovalInstanceRepository approvalInstances;
     private final ApprovalTaskRepository approvalTasks;
     private final ApprovalService approvalService;
     private final ActionGuard actionGuard;
 
     public DepartmentTaskService(DepartmentTaskRepository taskRepository, OrderRepository orderRepository,
-                                 DispatchRepository dispatchRepository,
                                  ApprovalInstanceRepository approvalInstances, ApprovalTaskRepository approvalTasks,
                                  ApprovalService approvalService, ActionGuard actionGuard) {
         this.taskRepository = taskRepository;
         this.orderRepository = orderRepository;
-        this.dispatchRepository = dispatchRepository;
         this.approvalInstances = approvalInstances;
         this.approvalTasks = approvalTasks;
         this.approvalService = approvalService;
@@ -108,43 +99,14 @@ public class DepartmentTaskService {
 
     @Transactional
     public OrderDtos.TaskView confirm(UUID id) {
-        ScopeContext ctx = ScopeContextHolder.require();
         DepartmentTaskRow task = taskRepository.get(id);
         actionGuard.requireOwnDept(task.getOwnerDeptId());
         actionGuard.requireDeptHead("部門確認需部門負責人");
-        RentalOrderRow order = orderRepository.get(task.getOrderId());
-        if (!OrderStatus.DISPATCHED.equals(order.getStatus())) {
-            throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status",
-                    "訂單狀態 " + order.getStatus() + " 不可部門確認");
+        if (!"PENDING".equals(task.getStatus())) {
+            throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "任務已處理，不可再修改");
         }
-        if ("TOWING".equals(task.getTaskType()) && task.getPlannedAt() != null) {
-            // X-06：与整张订单最早作业开始比较（不含已取消需求行）
-            java.time.OffsetDateTime windowStart = orderRepository.earliestWindowStart(order.getId());
-            if (windowStart != null && task.getPlannedAt().isAfter(windowStart)) {
-                throw BizException.of(ErrorCode.BIZ_422_X06_TOW_TIME_CONFLICT, "plannedAt",
-                        "拖車時間 " + task.getPlannedAt() + " 晚於作業開始 " + windowStart);
-            }
-        }
-        if ("HOSE".equals(task.getTaskType()) && task.getAssignmentId() != null) {
-            AssignmentRow assignment = dispatchRepository.findRaw(task.getAssignmentId());
-            OrderRequirementRow requirement = orderRepository.requirementRaw(assignment.getRequirementId());
-            int actual = dispatchRepository.countHoseWorkers(assignment.getId());
-            if (actual < requirement.getHoseWorkerQty()) {
-                throw BizException.of(ErrorCode.BIZ_422_X07_HOSE_SHORT, "hoseWorkers",
-                        DispatchConstraint.X07.label() + "：需求 " + requirement.getHoseWorkerQty()
-                                + " 人，實派 " + actual + " 人");
-            }
-        }
-        // 审批事实走 approval_task（四部门会签 4/4 才推进订单），department_task 仅执行记录
-        ApprovalTaskRow approvalTask = resolveApprovalTask(task);
-        // 若出现缺签，decide 会在提交后由监听器升级实例；此处不阻断执行记录落库
-        approvalService.decide(approvalTask.getId(), ApprovalDecision.APPROVED, null, null);
-        if (!taskRepository.confirm(id, ctx.userId())) {
-            throw BizException.of(ErrorCode.BIZ_409_STATE_CONFLICT, "status", "任務已被其他請求處理");
-        }
-        orderRepository.addTransition(order.getId(), OrderStatus.DISPATCHED, OrderStatus.DISPATCHED,
-                transitionCodeOf(task.getDeptCode()), ctx.userId(), task.getDeptCode(), null, "{}",
-                RequestContext.currentRequestId());
+        // B-1：X-06/X-07 与执行记录同步收在 ApprovalService.decide 内，与待办中心同一路径
+        approvalService.decide(resolveApprovalTask(task).getId(), ApprovalDecision.APPROVED, null, null);
         return get(id);
     }
 
@@ -170,47 +132,60 @@ public class DepartmentTaskService {
         return get(id);
     }
 
-    /** 部門執行記錄 → 對應的 approval_task（優先取建任務時寫入的外鍵）。 */
+    /**
+     * 部門執行記錄 → 對應的 approval_task（優先取建任務時寫入的外鍵）。
+     * B-1 整改：错报「當前沒有在途的部門會簽」会掩盖真实状态（任务已通过/已作废），
+     * 这里按租约状态分别给出可操作文案。
+     */
     private ApprovalTaskRow resolveApprovalTask(DepartmentTaskRow task) {
         if (task.getApprovalTaskId() != null) {
             ApprovalTaskRow linked = approvalTasks.findRaw(task.getApprovalTaskId());
-            if (linked != null && "PENDING".equals(linked.getStatus())) {
-                return linked;
+            if (linked == null) {
+                throw BizException.of(ErrorCode.BIZ_409_INSTANCE_CLOSED, "approval",
+                        "本部門任務關聯的審批任務已不存在，請刷新訂單後重試");
             }
+            if (!"PENDING".equals(linked.getStatus())) {
+                throw BizException.of(ErrorCode.BIZ_409_TASK_ALREADY_DECIDED, "status",
+                        "該部門審批任務已" + statusLabel(linked.getStatus()) + "，請刷新後查看最新狀態");
+            }
+            return linked;
         }
         ApprovalInstanceRow instance = approvalInstances.findInFlight(ApprovalEngine.OBJECT_ORDER,
                 task.getOrderId(), ApprovalEngine.FLOW_ORDER_DISPATCH, ApprovalNode.AP_3_6.code());
         if (instance == null) {
             throw BizException.of(ErrorCode.BIZ_409_INSTANCE_CLOSED, "approval",
-                    "當前沒有在途的部門會簽，請刷新後重試");
+                    "當前沒有在途的部門會簽（可能已結束或尚未開啟），請刷新後重試");
         }
         ApprovalTaskRow fallback = approvalTasks.findByInstanceAndDept(instance.getId(), task.getDeptCode());
-        if (fallback == null || !"PENDING".equals(fallback.getStatus())) {
+        if (fallback == null) {
+            throw BizException.of(ErrorCode.BIZ_409_INSTANCE_CLOSED, "approval",
+                    "本部門在當前會簽中沒有待辦審批任務，請刷新後重試");
+        }
+        if (!"PENDING".equals(fallback.getStatus())) {
             throw BizException.of(ErrorCode.BIZ_409_TASK_ALREADY_DECIDED, "status",
-                    "該部門審批任務已處理，請刷新");
+                    "該部門審批任務已" + statusLabel(fallback.getStatus()) + "，請刷新後查看最新狀態");
         }
         return fallback;
+    }
+
+    private String statusLabel(String status) {
+        switch (status) {
+            case "APPROVED":
+                return "通過";
+            case "REJECTED":
+                return "駁回";
+            case "VOIDED":
+                return "作廢";
+            case "EXPIRED":
+                return "超時失效";
+            default:
+                return "處理";
+        }
     }
 
     private int currentRoundNo(UUID orderId) {
         ApprovalInstanceRow latest = approvalInstances.latestByOrder(orderId);
         return latest == null ? 1 : latest.getRoundNo();
-    }
-
-    /** 部門確認的遷移編號：T12 拖車 / T13 大樓 / T14 散喉 / T15 倉庫。 */
-    private String transitionCodeOf(String deptCode) {
-        switch (deptCode) {
-            case "TOW":
-                return "T12";
-            case "BLD":
-                return "T13";
-            case "HOSE":
-                return "T14";
-            case "WH":
-                return "T15";
-            default:
-                return OrderAction.DEPT_CONFIRM.transitionCode();
-        }
     }
 
     private OrderDtos.TaskView toView(DepartmentTaskRow row) {

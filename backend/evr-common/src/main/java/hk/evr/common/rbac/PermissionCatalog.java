@@ -81,6 +81,13 @@ public final class PermissionCatalog {
         register(PermCode.TASK_APPROVE, "M9", "部門任務確認/駁回", ScopeType.DEPT);
         register(PermCode.HOSE_ASSIGN, "M9", "散喉實派", ScopeType.DEPT);
         register(PermCode.ALERT_READ, "M9", "缺口告警檢視", ScopeType.ALL);
+
+        // ---- M3 待辦中心與審批引擎（§3.8 / §6.2，B-03 動作歸屬由 ActionGuard 二次校驗） ----
+        register(PermCode.APPROVAL_READ, "M3", "審批待辦與詳情檢視",
+                ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.APPROVAL_DECIDE, "M3", "審批通過/駁回",
+                ScopeType.SELF_CREATED, ScopeType.DEPT, ScopeType.ALL);
+        register(PermCode.APPROVAL_RESUME, "M3", "會簽升級後恢復（重派）", ScopeType.DEPT, ScopeType.ALL);
     }
 
     private PermissionCatalog() {

@@ -1,5 +1,6 @@
 package hk.evr.app;
 
+import hk.evr.app.config.ApprovalSlaProperties;
 import hk.evr.common.auth.JwtProperties;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
@@ -11,7 +12,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 /** 启动类。扫描根包 hk.evr 以纳入 common/infra 的组件。 */
 @SpringBootApplication(scanBasePackages = "hk.evr")
 @MapperScan("hk.evr.infra.mapper")
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, ApprovalSlaProperties.class})
 @EnableTransactionManagement
 @EnableScheduling
 public class EvrApplication {

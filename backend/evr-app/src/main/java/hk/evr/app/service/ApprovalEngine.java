@@ -1,5 +1,6 @@
 package hk.evr.app.service;
 
+import hk.evr.app.config.ApprovalSlaProperties;
 import hk.evr.common.util.UuidV7;
 import hk.evr.domain.workflow.ApprovalNode;
 import hk.evr.infra.db.entity.ApprovalInstanceRow;
@@ -30,12 +31,14 @@ public class ApprovalEngine {
     private final ApprovalInstanceRepository instances;
     private final ApprovalTaskRepository tasks;
     private final ApproverResolver approvers;
+    private final ApprovalSlaProperties sla;
 
     public ApprovalEngine(ApprovalInstanceRepository instances, ApprovalTaskRepository tasks,
-                          ApproverResolver approvers) {
+                          ApproverResolver approvers, ApprovalSlaProperties sla) {
         this.instances = instances;
         this.tasks = tasks;
         this.approvers = approvers;
+        this.sla = sla;
     }
 
     /**
@@ -110,7 +113,7 @@ public class ApprovalEngine {
             task.setDeptCode(item.deptCode);
             task.setAssigneeId(item.assigneeId);
             task.setOriginalAssigneeId(item.assigneeId);
-            task.setSlaDueAt(now.plusHours(node.slaHours()));
+            task.setSlaDueAt(now.plusHours(sla.hoursFor(node)));
             task.setCreatedBy(actor);
             task.setUpdatedBy(actor);
             tasks.create(task);

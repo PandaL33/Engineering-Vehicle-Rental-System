@@ -30,6 +30,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -61,11 +62,14 @@ class ApprovalDbTest {
 
     private static final String CUSTOMER = "ac000000-0000-4000-8000-000000000001";
     private static final String SITE_OPEN = "ad000000-0000-4000-8000-000000000002";
+    private static final String SITE_STRICT = "ad000000-0000-4000-8000-000000000001";
     private static final String MODEL_46 = "c0000000-0000-4000-8000-000000000046";
     private static final String PUMP_101 = "e0000000-0000-4000-8000-000000000101";
     private static final String PUMP_102 = "e0000000-0000-4000-8000-000000000102";
     private static final String PUMP_105 = "e0000000-0000-4000-8000-000000000105";
     private static final String OP_001 = "f0000000-0000-4000-8000-000000000001";
+    private static final String OP_002 = "f0000000-0000-4000-8000-000000000002";
+    private static final String OP_004 = "f0000000-0000-4000-8000-000000000004";
 
     private static final EmbeddedPostgres POSTGRES;
 
@@ -291,6 +295,12 @@ class ApprovalDbTest {
         assertThat(jdbc.queryForList("SELECT status FROM approval_task WHERE instance_id = ?", String.class,
                 instance)).containsOnly("EXPIRED");
         assertThat(instanceStatus(instance)).isEqualTo("ESCALATED");
+        // IC-4：notified_at 作为扫描条件，重复扫描不会重复升级/重复通知
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM approval_task WHERE instance_id = ?"
+                + " AND notified_at IS NOT NULL", Integer.class, instance)).isEqualTo(4);
+        assertThat(approvalService.scanOverdue()).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_event WHERE aggregate_id = ?"
+                + " AND event_type = 'CONSIGN_ESCALATED'", Integer.class, instance)).isEqualTo(1);
     }
 
     // ---------------- 单审节点与归属校验 ----------------
@@ -355,6 +365,83 @@ class ApprovalDbTest {
                 .isGreaterThanOrEqualTo(1);
     }
 
+    // ---------------- 待办中心走完四部门会签（B-1） ----------------
+
+    @Test
+    @Order(8)
+    void approvalCenterCountersignKeepsSingleTruth() {
+        String orderId = newOrder("2027-03-10", SITE_OPEN, "08:00", "18:00");
+        UUID order = UUID.fromString(orderId);
+        as(OPS_MEMBER);
+        assign(orderId, PUMP_101);
+        as(OPS_HEAD);
+        dispatchService.approve(order);
+        UUID instance = countersignInstance(order);
+
+        // 不走 /department-tasks/:id/confirm，全部从待办中心一键通过
+        for (String head : List.of(TOW_HEAD, BLD_HEAD, HOSE_HEAD, WH_HEAD)) {
+            as(head);
+            UUID taskId = approvalService.inbox().stream()
+                    .filter(item -> instance.equals(item.getInstanceId()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("待办中心缺少 " + head + " 的任务"))
+                    .getId();
+            approvalService.decide(taskId, ApprovalDecision.APPROVED, null, null);
+        }
+
+        assertThat(instanceStatus(instance)).isEqualTo("APPROVED");
+        assertThat(orderService.get(order).getStatus()).isEqualTo("READY");
+        // 单一真相源：审批通过必须同步执行记录，不能留 PENDING 让事后补确认
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM department_task WHERE order_id = ?"
+                + " AND round_no = 1 AND status = 'CONFIRMED'", Integer.class, order)).isEqualTo(4);
+        assertThat(jdbc.queryForList("SELECT action_code FROM order_state_transition WHERE order_id = ?",
+                String.class, order)).contains("T12", "T13", "T14", "T15", "T16");
+
+        // 已同步后再次走部门确认入口：明确报"已处理"，不是"已通过却仍 PENDING"
+        as(TOW_HEAD);
+        expectBiz(ErrorCode.BIZ_409_STATE_CONFLICT,
+                () -> taskService.confirm(departmentTaskId(order, 1, "TOW")));
+    }
+
+    @Test
+    @Order(9)
+    void approvalCenterEnforcesHoseAndTowingGuards() {
+        String orderId = newOrder("2027-03-11", SITE_STRICT, "08:00", "12:00");
+        UUID order = UUID.fromString(orderId);
+        as(OPS_MEMBER);
+        assign(orderId, PUMP_101);
+        as(OPS_HEAD);
+        dispatchService.approve(order);
+        UUID instance = countersignInstance(order);
+
+        // X-07：ST-01 需 2 名駁喉工、实派 0 → 待办中心通过必须被阻断，审批事实不落库
+        as(HOSE_HEAD);
+        UUID hoseTask = pendingTask(instance, "HOSE");
+        expectBiz(ErrorCode.BIZ_422_X07_HOSE_SHORT,
+                () -> approvalService.decide(hoseTask, ApprovalDecision.APPROVED, null, null));
+        assertThat(jdbc.queryForObject("SELECT status FROM approval_task WHERE id = ?", String.class, hoseTask))
+                .isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT status FROM department_task WHERE order_id = ?"
+                + " AND dept_code = 'HOSE'", String.class, order)).isEqualTo("PENDING");
+
+        // X-06：拖車時間晚於整單最早開工 → 同一入口同样阻断
+        jdbc.update("UPDATE department_task SET planned_at = ? WHERE order_id = ? AND dept_code = 'TOW'",
+                OffsetDateTime.parse("2027-03-11T09:00:00+08:00"), order);
+        as(TOW_HEAD);
+        expectBiz(ErrorCode.BIZ_422_X06_TOW_TIME_CONFLICT,
+                () -> approvalService.decide(pendingTask(instance, "TOW"), ApprovalDecision.APPROVED, null, null));
+
+        // 补齐駁喉工后，同一入口可通过并同步执行记录
+        as(HOSE_HEAD);
+        UUID assignmentId = jdbc.queryForObject("SELECT id FROM assignment WHERE order_id = ?", UUID.class, order);
+        dispatchService.addHoseWorker(assignmentId, hoseWorker(OP_002));
+        dispatchService.addHoseWorker(assignmentId, hoseWorker(OP_004));
+        assertThat(approvalService.decide(hoseTask, ApprovalDecision.APPROVED, null, null).status())
+                .isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT status FROM department_task WHERE order_id = ?"
+                + " AND dept_code = 'HOSE'", String.class, order)).isEqualTo("CONFIRMED");
+    }
+
     // ---------------- helpers ----------------
 
     private void as(String employeeNo) {
@@ -376,15 +463,19 @@ class ApprovalDbTest {
     }
 
     private String newOrder(String date) {
+        return newOrder(date, SITE_OPEN, "08:00", "18:00");
+    }
+
+    private String newOrder(String date, String siteId, String from, String to) {
         OrderDtos.RequirementInput line = new OrderDtos.RequirementInput();
         line.setWorkDate(LocalDate.parse(date));
-        line.setTimeFrom(LocalTime.parse("08:00"));
-        line.setTimeTo(LocalTime.parse("18:00"));
+        line.setTimeFrom(LocalTime.parse(from));
+        line.setTimeTo(LocalTime.parse(to));
         line.setPumpModelId(MODEL_46);
         line.setPumpQty(1);
         OrderDtos.CreateRequest req = new OrderDtos.CreateRequest();
         req.setCustomerId(CUSTOMER);
-        req.setSiteId(SITE_OPEN);
+        req.setSiteId(siteId);
         req.setSource("PHONE");
         req.setRequirements(java.util.Collections.singletonList(line));
 
@@ -393,6 +484,12 @@ class ApprovalDbTest {
         as(OPS_MEMBER);
         orderService.confirmCall(created.getId(), new OrderDtos.ConfirmCallRequest());
         return created.getId().toString();
+    }
+
+    private OrderDtos.HoseWorkerCreate hoseWorker(String operatorId) {
+        OrderDtos.HoseWorkerCreate req = new OrderDtos.HoseWorkerCreate();
+        req.setOperatorId(operatorId);
+        return req;
     }
 
     private OrderDtos.AssignmentView assign(String orderId, String pumpId) {

@@ -11,6 +11,9 @@ import java.util.List;
  *
  * <p>关键口径：{@link #expectedTaskCount()} 必须与引擎实际建的任务数同源（R-6），
  * 因此会签节点的应有数=部门数，串签节点恒为 1。
+ *
+ * <p>SLA 只是**默认值**：运行期取 {@code evr.approval.sla.*} 配置（见 ApprovalSlaProperties），
+ * 枚举里的 {@link #defaultSlaHours()} 仅作缺省回退，不允许再散落魔法数字。
  */
 public enum ApprovalNode {
 
@@ -53,7 +56,7 @@ public enum ApprovalNode {
         return quorum;
     }
 
-    public int slaHours() {
+    public int defaultSlaHours() {
         return slaHours;
     }
 

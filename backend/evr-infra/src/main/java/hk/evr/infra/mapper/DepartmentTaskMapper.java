@@ -73,6 +73,17 @@ public interface DepartmentTaskMapper {
             + " ORDER BY t.dept_code, t.task_type")
     List<DepartmentTaskRow> byOrderRound(@Param("orderId") UUID orderId, @Param("roundNo") int roundNo);
 
+    /**
+     * 审批引擎回查执行记录（B-1）：归属与状态由 approval_task + ActionGuard 判定，
+     * 此处只按订单/轮次/部门取行，避免再走部门数据范围把结果集收窄成空。
+     */
+    @NoDataScope("審批引擎按 order/round/dept 回查執行記錄，歸屬由 approval_task 校驗")
+    @Select(TASK_VIEW + "WHERE t.order_id = #{orderId} AND t.round_no = #{roundNo}"
+            + " AND t.dept_code = #{deptCode} ORDER BY t.task_type, t.created_at")
+    List<DepartmentTaskRow> selectRawByOrderRoundDept(@Param("orderId") UUID orderId,
+                                                      @Param("roundNo") int roundNo,
+                                                      @Param("deptCode") String deptCode);
+
     @NoDataScope("會簽完成判定需跨部門統計")
     @Select("SELECT count(*) FROM department_task WHERE order_id = #{orderId} AND round_no = #{roundNo}"
             + " AND status = 'PENDING'")

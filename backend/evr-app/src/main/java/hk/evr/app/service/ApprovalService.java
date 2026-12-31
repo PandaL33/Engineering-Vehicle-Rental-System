@@ -3,6 +3,7 @@ package hk.evr.app.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import hk.evr.app.api.dto.ApprovalDtos;
+import hk.evr.app.config.ApprovalSlaProperties;
 import hk.evr.common.api.RequestContext;
 import hk.evr.common.errors.BizException;
 import hk.evr.common.errors.ErrorCode;
@@ -19,6 +20,7 @@ import hk.evr.infra.db.entity.ApprovalInstanceRow;
 import hk.evr.infra.db.entity.ApprovalTaskRow;
 import hk.evr.infra.db.entity.AssignmentRow;
 import hk.evr.infra.db.entity.DepartmentRow;
+import hk.evr.infra.db.entity.DepartmentTaskRow;
 import hk.evr.infra.db.entity.RentalOrderRow;
 import hk.evr.infra.mapper.OutboxMapper;
 import hk.evr.infra.repository.ApprovalInstanceRepository;
@@ -66,6 +68,8 @@ public class ApprovalService {
     private final DepartmentRepository departmentRepository;
     private final ApproverResolver approvers;
     private final ActionGuard actionGuard;
+    private final DepartmentTaskGuards departmentTaskGuards;
+    private final ApprovalSlaProperties sla;
     private final OutboxMapper outboxMapper;
     private final ApplicationEventPublisher events;
     private final ObjectMapper objectMapper;
@@ -74,7 +78,8 @@ public class ApprovalService {
                            OrderRepository orderRepository, DispatchRepository dispatchRepository,
                            DepartmentTaskRepository departmentTaskRepository,
                            DepartmentRepository departmentRepository, ApproverResolver approvers,
-                           ActionGuard actionGuard, OutboxMapper outboxMapper,
+                           ActionGuard actionGuard, DepartmentTaskGuards departmentTaskGuards,
+                           ApprovalSlaProperties sla, OutboxMapper outboxMapper,
                            ApplicationEventPublisher events, ObjectMapper objectMapper) {
         this.instances = instances;
         this.taskRepository = taskRepository;
@@ -84,6 +89,8 @@ public class ApprovalService {
         this.departmentRepository = departmentRepository;
         this.approvers = approvers;
         this.actionGuard = actionGuard;
+        this.departmentTaskGuards = departmentTaskGuards;
+        this.sla = sla;
         this.outboxMapper = outboxMapper;
         this.events = events;
         this.objectMapper = objectMapper;
@@ -135,14 +142,24 @@ public class ApprovalService {
         if (decision == ApprovalDecision.REJECTED && (note == null || note.isBlank())) {
             throw BizException.of(ErrorCode.BIZ_422_VALIDATION, "note", "駁回必須填寫原因與建議調整項");
         }
+        boolean countersign = "COUNTERSIGN".equals(instance.getMode());
+        // B-1：X-06/X-07 等业务校验必须在落审批事实之前执行，否则从待办中心一键通过可绕过部门校验
+        List<DepartmentTaskRow> executionRecords = List.of();
+        if (countersign && decision == ApprovalDecision.APPROVED) {
+            executionRecords = departmentTaskGuards.checkBeforeApprove(instance.getOrderId(),
+                    instance.getRoundNo(), task.getDeptCode());
+        }
         RequestContext request = RequestContext.get();
         if (!taskRepository.decide(taskId, decision.name(), note, ctx.userId(), claim.proxy(),
                 claim.proxy() ? proxyReason : null, request == null ? null : request.ip(),
                 request == null ? null : request.userAgent())) {
             throw new BizException(ErrorCode.BIZ_409_TASK_ALREADY_DECIDED);
         }
+        if (countersign && decision == ApprovalDecision.APPROVED) {
+            // 单一真相源：approval_task 通过后同步执行记录，避免 department_task 仍 PENDING 的双向分叉
+            syncExecutionRecords(executionRecords, ctx);
+        }
 
-        boolean countersign = "COUNTERSIGN".equals(instance.getMode());
         if (decision == ApprovalDecision.REJECTED) {
             taskRepository.voidPendingOf(instance.getId());
             if (countersign) {
@@ -171,6 +188,19 @@ public class ApprovalService {
         }
         return new DecideResult(instance.getId(), instance.getOrderId(), instance.getNodeCode(),
                 instance.getMode(), "PENDING", counts, false);
+    }
+
+    /** 通过后同步本部门执行记录（department_task 仅执行记录，状态由审批事实驱动）并留 T12–T15 流水。 */
+    private void syncExecutionRecords(List<DepartmentTaskRow> rows, ScopeContext ctx) {
+        for (DepartmentTaskRow row : rows) {
+            if (!"PENDING".equals(row.getStatus()) || !departmentTaskRepository.confirm(row.getId(),
+                    ctx.userId())) {
+                continue;
+            }
+            orderRepository.addTransition(row.getOrderId(), OrderStatus.DISPATCHED, OrderStatus.DISPATCHED,
+                    departmentTaskGuards.transitionCodeOf(row.getDeptCode()), ctx.userId(), row.getDeptCode(),
+                    null, "{}", RequestContext.currentRequestId());
+        }
     }
 
     /** 会签通过：四部门全部 APPROVED → 订单 S6 → S7；派工进入 DEPT_CONFIRMED。 */
@@ -275,7 +305,7 @@ public class ApprovalService {
         List<ApprovalTaskRow> stale = taskRepository.findExpiredOrOrphan(instanceId);
         for (ApprovalTaskRow task : stale) {
             UUID newAssignee = approvers.resolve(node.role(), task.getDeptCode());
-            taskRepository.reassign(task.getId(), newAssignee, task.getAssigneeId(), node.slaHours(),
+            taskRepository.reassign(task.getId(), newAssignee, task.getAssigneeId(), sla.hoursFor(node),
                     ctx.userId());
         }
         instances.bumpRepairCount(instanceId);

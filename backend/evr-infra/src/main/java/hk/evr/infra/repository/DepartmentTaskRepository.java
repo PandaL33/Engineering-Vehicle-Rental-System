@@ -59,6 +59,11 @@ public class DepartmentTaskRepository {
         return mapper.byOrderRoundScoped(orderId, roundNo);
     }
 
+    /** 审批引擎回查本部门执行记录（B-1）：不做数据范围，归属由 approval_task 判定。 */
+    public List<DepartmentTaskRow> listRawByOrderRoundDept(UUID orderId, int roundNo, String deptCode) {
+        return mapper.selectRawByOrderRoundDept(orderId, roundNo, deptCode);
+    }
+
     public int countPendingAll(UUID orderId, int roundNo) {
         return mapper.countPendingAll(orderId, roundNo);
     }

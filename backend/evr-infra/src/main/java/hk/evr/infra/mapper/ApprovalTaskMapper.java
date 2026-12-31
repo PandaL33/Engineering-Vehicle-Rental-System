@@ -76,7 +76,7 @@ public interface ApprovalTaskMapper {
     List<ApprovalTaskRow> findExpiredOrOrphan(@Param("instanceId") UUID instanceId);
 
     @Update("UPDATE approval_task SET assignee_id = #{newAssignee}, original_assignee_id = #{original},"
-            + " status = 'PENDING', escalated_at = NULL,"
+            + " status = 'PENDING', escalated_at = NULL, notified_at = NULL,"
             + " sla_due_at = now() + make_interval(hours => #{slaHours}), updated_at = now(),"
             + " updated_by = #{actor}, version = version + 1 WHERE id = #{id}"
             + " AND status IN ('PENDING', 'EXPIRED')")
@@ -84,11 +84,14 @@ public interface ApprovalTaskMapper {
                  @Param("slaHours") int slaHours, @Param("actor") UUID actor);
 
     /**
-     * M-21：SLA 用 DB 扫描（不依赖 Redis 单点）；超时即 EXPIRED，返回受影响实例由调用方判定升级。
+     * M-21：SLA 用 DB 扫描（不依赖 Redis 单点）；超时即 EXPIRED。
+     * {@code notified_at IS NULL} 保证同一条任务只被扫描推进一次（避免重复升级/重复通知），
+     * 重派（{@link #reassign}）会清空该列，使新一轮 SLA 重新计时。
      */
-    @Select("UPDATE approval_task SET status = 'EXPIRED', escalated_at = now(), updated_at = now(),"
-            + " version = version + 1 WHERE status = 'PENDING' AND sla_due_at IS NOT NULL"
-            + " AND sla_due_at < now() RETURNING instance_id")
+    @Select("UPDATE approval_task SET status = 'EXPIRED', escalated_at = now(), notified_at = now(),"
+            + " updated_at = now(), version = version + 1"
+            + " WHERE status = 'PENDING' AND sla_due_at IS NOT NULL"
+            + " AND sla_due_at < now() AND notified_at IS NULL RETURNING instance_id")
     List<UUID> expireOverdue();
 
     @Select("SELECT count(*) FROM approval_task WHERE instance_id = #{instanceId} AND dept_code = #{deptCode}"
