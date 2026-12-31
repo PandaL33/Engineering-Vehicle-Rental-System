@@ -632,7 +632,7 @@ erDiagram
 > **M-04 默认时段修正**：v1.0 的「未填时段默认 08:00–18:00」在叠加缓冲后使单车日容量退化为 1 单。v1.1 改为：
 > ① `time_from/time_to` **必填**，前端默认值优先取地盤 `access_from/access_to`，无地盤配置时才取系统默认 `08:00–18:00`（默认值写入 `dict_item(type='DEFAULT_WINDOW')`，不再硬编码）；
 > ② 缓冲**单向取大**（见 3.10），默认 30 分钟（可配），并按「地盤对」维护转场矩阵 `site_transfer_matrix(from_site, to_site, minutes)`，命中则用矩阵值；
-> ③ 冲突分两级：完全重叠 = 硬阻断（`BIZ_409_SLOT_CONFLICT`），缓冲不足 = 软告警（`WARN_SLOT_TIGHT`，Operation 负责人可确认放行并留痕）。
+> ③ 冲突分两级（**v1.5 定稿口径，与实现一致**）：**实重叠 = 硬阻断**（`BIZ_409_SLOT_CONFLICT`，不可覆盖、无放行通道）；**缓冲间距不足 = 默认 409**（`field=buffer`），仅 Operation 负责人填写非空原因后方可放行，并留痕 `override_flags` 含 `WARN_SLOT_TIGHT` 且 `override_reason` 落库。
 
 **`order_state_transition` 状态迁移流水**（append-only）
 
@@ -1010,36 +1010,47 @@ CREATE INDEX idx_booking_resource ON resource_booking (resource_type, resource_i
 
 **落库流程（`BookingService.hold()`，在派工事务内）**
 
-1. **计算占用窗口**（唯一出口 `toOccupiedRange()`，M-04 + B-07）：
+1. **计算占用窗口**（唯一出口 `OccupiedRange`，M-04 + B-07）。**两个出口必须分清**：
 
 ```java
 // evr-domain/dispatch/OccupiedRange.java —— 全系统唯一时段计算出口
 public final class OccupiedRange {
     private static final ZoneId HKT = ZoneId.of("Asia/Hong_Kong");
 
-    /** workDate 为香港日期；timeFrom/timeTo 为香港本地时间；timeTo<=timeFrom 视为跨零点 */
-    public static Range<Instant> of(LocalDate workDate, LocalTime timeFrom, LocalTime timeTo,
-                                    int bufferBeforeMin, int bufferAfterMin) {
+    /** ① 落库窗口：只含实际作业时段，不含任何缓冲（resource_booking.occupied 的唯一来源） */
+    public static OccupiedRange window(LocalDate workDate, LocalTime timeFrom, LocalTime timeTo) {
         LocalDateTime start = LocalDateTime.of(workDate, timeFrom);
         LocalDate endDate = timeTo.isAfter(timeFrom) ? workDate : workDate.plusDays(1);
         LocalDateTime end = LocalDateTime.of(endDate, timeTo);
-        Instant from = start.atZone(HKT).toInstant().minusSeconds(bufferBeforeMin * 60L);
-        Instant to   = end.atZone(HKT).toInstant().plusSeconds(bufferAfterMin * 60L);
-        return Range.closedOpen(from, to);          // 对应 PG tstzrange '[)'
+        return of(start.atZone(HKT).toInstant(), end.atZone(HKT).toInstant());
+    }
+
+    /** ② 预检/展示窗口：需要把缓冲算进去时用（候选查询、冲突提示、日历展示），不得写入 booking */
+    public static OccupiedRange of(LocalDate workDate, LocalTime timeFrom, LocalTime timeTo,
+                                   int bufferBeforeMin, int bufferAfterMin) {
+        OccupiedRange plain = window(workDate, timeFrom, timeTo);
+        return of(plain.from().minusSeconds(bufferBeforeMin * 60L),
+                  plain.to().plusSeconds(bufferAfterMin * 60L));
     }
 
     /** 落库参数：生成 PG 的 tstzrange 字面量，禁止在 SQL 里裸写 date::timestamptz */
-    public static String toPgRange(Range<Instant> r) {
-        return "[" + r.lowerEndpoint() + "," + r.upperEndpoint() + ")";
+    public String toPgRange() {
+        return "[" + from() + "," + to() + ")";
     }
 }
 ```
 
-> **M-04 缓冲叠加修正**：v1.0 的 `[start−60, end+60)` 使两单之间要空 120 分钟才不相邻，再叠加"未填时段默认 08:00–18:00"直接把单车日容量压到 1 单。v1.1 改为：
-> - **单向取大**：前单用自己的 `buffer_after`，后单用自己的 `buffer_before`，重叠判定的间隔要求 = `max(前单 after, 后单 before)`，**不再相加**；
+> **M-04 缓冲口径（v1.5 定稿）**
+> - `resource_booking.occupied` **只存不含缓冲的实际作业窗口**，因此 `ex_booking_no_overlap` 的排除约束只承担「实重叠」判定；
+> - `assignment.buffer_before_min / buffer_after_min` 是**派工时点快照**，用于相邻间距判定与"为何判冲突"的解释，不参与 `occupied` 计算，也不回改历史行；
+> - **相邻间距另做探测查询**（同一资源取紧邻在前/后的占用及其派工缓冲），判定式为：
+>   - 与前单：`本单 start − 前单 end ≥ max(前单 buffer_after, 本单 buffer_before)`
+>   - 与后单：`后单 start − 本单 end ≥ max(本单 buffer_after, 后单 buffer_before)`
+>   - **单向取大，绝不相加**；边界 `gap = required` 放行，`gap < required` 阻断；
 > - 缓冲值来源优先级：`site_transfer_matrix(from_site, to_site).travel_minutes` → 地盤 `access_from/access_to` 推导 → 全局默认 30 分钟（`dict_item(type='DEFAULT_BUFFER')`，可配）；
 > - 需求行时段**必填**（不再有"未填即 08:00–18:00"的隐式默认），前端默认值取地盤进场窗；
-> - 冲突分两级：**区间实重叠** = 硬阻断 `BIZ_409_SLOT_CONFLICT`；**仅间隔不足** = 软告警 `WARN_SLOT_TIGHT`（Operation 负责人确认可放行并留痕）。
+> - 冲突两级：**实重叠 = 硬阻断**（`BIZ_409_SLOT_CONFLICT`，优先判定、不可覆盖）；**仅间距不足 = 默认 409**（`field=buffer`），仅 Operation 负责人填非空原因可放行，落库 `WARN_SLOT_TIGHT` + `override_reason`（X-11）；
+> - 降级为纯软告警（200 + 警告、无需负责人确认）的前提：产品确认"允许无提示地压缩转场时间"，届时需新增独立的警告字段与前端二次确认交互。
 
 2. 开事务 → **先 `SAVEPOINT sp_booking`** → 插入两条 booking（`PUMP`、`OPERATOR`，`source_type='ASSIGNMENT'`）→ 插入 `assignment`（`status='PENDING_REVIEW'`，引用两个 booking id）。
 3. 若触发 `ex_booking_no_overlap`（SQLSTATE `23P01`），**必须先回滚到保存点再回查**，否则事务已 aborted（B-06）：
@@ -1107,8 +1118,9 @@ WHERE b.resource_type = $1 AND b.resource_id = $2
 **目标**：一次查询同时返回「可用车清单 + 每辆车逐项硬约束通过情况 + 不可选原因」，避免 N 次往返。
 
 ```sql
--- 输入：$1 work_date, $2 window(tstzrange，由 toOccupiedRange() 生成，含单向缓冲), $3 site_id
--- 说明：window 一律由服务端生成；前端只允许传 requirementId（或试算用的 start/end，走同一函数）
+-- 输入：$1 work_date, $2 window(tstzrange，预检窗口 = 实际作业时段 + 默认/矩阵缓冲), $3 site_id
+-- 说明：$2 只用于候选预检（宁可少列、不可错放）；落库另用「不含缓冲窗口」写 booking，
+--       再对相邻占用做单向间距判定（见 3.10），因此候选与落库的窗口口径不同、判定目标相同
 WITH site AS (
   SELECT s.*, pm.size_class AS required_size_class
   FROM site s LEFT JOIN pump_model pm ON pm.id = s.specified_pump_model_id
@@ -1161,10 +1173,10 @@ ORDER BY ok_v02_time DESC, ok_v03_model DESC, p.pump_no;
 | 项 | v1.1 规则 |
 |---|---|
 | V-01 | 只判 `p.status <> 'DISABLED'`（人工永久停用）。维修、已派、作业中一律由 `resource_booking` 判定，避免"今天的作业车明天不可用"的误拦与"当前空闲但明日排满"的漏判 |
-| 窗口来源 | 候选查询与落库**共用 `toOccupiedRange()`**；接口只接受 `requirementId`（可选 `start/end` 仅用于试算，且同样走该函数）。单测断言：**候选 ok 的车，落库必须成功；候选 not ok 的车，落库必须 409** |
+| 窗口来源 | 候选查询用**含默认缓冲的预检窗口**（`OccupiedRange.of(date, from, to, buffer, buffer)`），落库用**不含缓冲的实际窗口**（`OccupiedRange.window(...)`）+ 相邻间距判定。接口只接受 `requirementId`（可选 `start/end` 仅用于试算，同样由服务端生成窗口）。单测断言（v1.5 定稿）：**候选报实重叠的车，落库必 409；候选 ok 的车，落库不得因实重叠失败，但可能因缓冲间距不足 409（Operation 负责人填原因可放行）** |
 | 展示态 | `display_status` 来自 `v_pump_live_status`（booking + 开工事件派生），仅用于 UI 文案（"維修中"/"今日 14:00 後空閒"），**不参与 `ok_v0x` 判定** |
 
-前端按 `ok_v01 … ok_v06` 渲染逐项 ✅/❌ 与原因文案（`該時段已被 SO-…-001 佔用` / `型號不符（地盤指定 46m）` / `佔地面積超出地盤限制`），符合「不允许静默放行」（3.2）。
+前端按 `ok_v01 … ok_v06` 渲染逐项 ✅/❌ 与原因文案（`該時段已被 SO-…-001 佔用` / `型號不符（地盤指定 46m）` / `佔地面積超出地盤限制`），符合「不允许静默放行」（3.2）。**v1.5 起 UI 文案须区分两类冲突**：「重疊」（实重叠，不可放行）与「間隔不足」（缓冲不足，Operation 负责人可填原因放行），不得统一显示为"已被佔用"。
 
 **機手候选**同理：先硬约束过滤（H-01 型号等级、H-02 黑名单 `NOT EXISTS site_operator_blacklist`、H-03 证件、H-04 占用、H-05 状态/休假），再软性评分排序：
 
@@ -2359,7 +2371,7 @@ volumes: { pgdata: {}, miniodata: {}, pgbackup: {} }
 |---|---|---|---|
 | T-01 | 部署位置 | 香港本地/香港区单机自建（Docker Compose），用户 ≤200、日订单 ≤300 | 若需公有云 SaaS 多租户，需增加 `tenant_id` 与租户隔离层，改动涉及所有表 |
 | T-02 | 并发规模 | 峰值 30 并发写、100 在线 | 若远超，需读写分离 + 缺口/账龄物化视图前置 |
-| T-03 | 需求行时段与缓冲 | **（v1.1 修订）时段必填**，默认值取地盤 `access_from/access_to`，无配置才用 `08:00–18:00`；缓冲**单向取大**、默认 30 分钟、优先取 `site_transfer_matrix` | 若实际时段/转场差异大，仅需调矩阵与默认值，不改表结构（M-04） |
+| T-03 | 需求行时段与缓冲 | **（v1.5 定稿）时段必填**，默认值取地盤 `access_from/access_to`，无配置才用 `08:00–18:00`；缓冲**单向取大**、默认 30 分钟、优先取 `site_transfer_matrix`；**实重叠硬阻断不可覆盖；间距不足默认 409，仅 Operation 负责人填非空原因放行并留 `WARN_SLOT_TIGHT`/`override_reason`** | 若实际时段/转场差异大，仅需调矩阵与默认值，不改表结构（M-04）；降级为纯软告警需产品另行确认并补警告字段+前端二次确认 |
 | T-04 | 一台泵車一次派工只对应一名機手 | `assignment` = 1 泵車 + 1 機手 | 若存在「一车双机手」，按 3.5 注新增 `assignment_member`，影响面已收敛（D-01） |
 | T-05 | QuickBooks 版本 | QuickBooks Online（API v3） | Desktop 版只能走 CSV 降级，同步能力下降 |
 | T-06 | 附件保留 | 照片与单据扫描件保留 7 年，单文件 ≤10MB | 存储成本与备份窗口需重算 |
@@ -2599,7 +2611,7 @@ volumes: { pgdata: {}, miniodata: {}, pgbackup: {} }
 
 | 编号 | 问题 | v1.1 做法 | 章节 |
 |---|---|---|---|
-| **M-04** | 缓冲双向叠加 + 默认时段使单车日容量退化为 1 单 | 缓冲**单向取大**（默认 30 分钟，优先取 `site_transfer_matrix`）；时段**必填**（默认取地盤进场窗）；冲突分「硬阻断/软告警」两级 | 3.5（M-04 注）、3.10 步骤 1、11.2 T-03 |
+| **M-04** | 缓冲双向叠加 + 默认时段使单车日容量退化为 1 单 | 缓冲**单向取大**（默认 30 分钟，优先取 `site_transfer_matrix`）；`occupied` 只存不含缓冲的实际窗口，缓冲只作快照用于相邻间距判定；时段**必填**（默认取地盤进场窗）；冲突两级：**实重叠硬阻断（不可覆盖）**、**间距不足默认 409（仅 Operation 负责人填原因放行并留 WARN_SLOT_TIGHT/override_reason）** | 3.5（M-04 注③）、3.10 步骤 1、11.2 T-03 |
 | **M-07** | `assignment` 与 `resource_booking` 双写无运行时保障 | booking 为唯一时段真源；`assignment` 只存两个 `booking_id`（NOT NULL/UNIQUE/FK）；触发器 `trg_assignment_booking_guard` + 每日一致性任务 | 3.5 assignment 注、3.10 一致性兜底、3.15 #5~#7 |
 | **M-10** | `approval_instance` 缺"每节点单活实例"约束 | `uq_instance_open(order_id, flow_code, node_code) WHERE status='PENDING'` + 建实例幂等（命中返回既有实例） | 3.8、6.2 |
 | **M-12** | 快照字段不完整、`pricing_rule` 可原地改、折扣跨层断裂 | 行级 `unit_price_snapshot/rule_snapshot(jsonb)/discount_amount`；单头 `price_rule_snapshot_id`；`finance_sales_order.discount_amount`；`pricing_rule` 只增不改（触发器封口 + 收回 UPDATE 权限） | 3.3、3.7、6.3 |
