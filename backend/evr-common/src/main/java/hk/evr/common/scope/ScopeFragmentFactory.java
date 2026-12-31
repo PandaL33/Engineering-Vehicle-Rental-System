@@ -58,7 +58,8 @@ public final class ScopeFragmentFactory {
     }
 
     private boolean isFieldWorkerResource(Resource resource) {
-        return resource == Resource.ORDER || resource == Resource.WORKSHEET || resource == Resource.ATTACHMENT;
+        return resource == Resource.ORDER || resource == Resource.WORKSHEET || resource == Resource.ATTACHMENT
+                || resource == Resource.ASSIGNMENT || resource == Resource.ORDER_REQUIREMENT;
     }
 
     /** SELF_OPERATOR：機手维度，必须经 assignment（NC-02：施工單没有 operator 列）。 */
@@ -82,6 +83,20 @@ public final class ScopeFragmentFactory {
                         .ref("assignment_hose_worker", "assignment_id")
                         .ref("assignment_hose_worker", "worker_operator_id")
                         .build();
+            case ASSIGNMENT:
+                return ScopeFragment.builder(q + ".operator_id = ?")
+                        .param("opId", v.operatorId())
+                        .ref(r.table(), "operator_id")
+                        .build();
+            case ORDER_REQUIREMENT:
+                return ScopeFragment.builder("EXISTS (SELECT 1 FROM assignment a WHERE a.requirement_id = " + q + ".id"
+                        + " AND (a.operator_id = ? OR EXISTS (SELECT 1 FROM assignment_hose_worker h"
+                        + " WHERE h.assignment_id = a.id AND h.worker_operator_id = ?)))")
+                        .param("opId", v.operatorId()).param("opId2", v.operatorId())
+                        .ref(r.table(), "id").ref("assignment", "requirement_id").ref("assignment", "operator_id")
+                        .ref("assignment_hose_worker", "assignment_id")
+                        .ref("assignment_hose_worker", "worker_operator_id")
+                        .build();
             case ATTACHMENT:
                 return ScopeFragment.builder(q + ".uploaded_by = ?")
                         .param("userId", v.userId())
@@ -101,6 +116,8 @@ public final class ScopeFragmentFactory {
             case WORKSHEET:
             case INVOICE:
             case PAYMENT:
+            case CUSTOMER:
+            case SITE:
                 return ScopeFragment.builder(q + ".created_by = ?")
                         .param("userId", v.userId())
                         .ref(r.table(), "created_by")
@@ -137,23 +154,35 @@ public final class ScopeFragmentFactory {
         }
     }
 
-    /** DEPT_DOWNSTREAM：纯任务驱动（NB-01），只对订单资源成立。 */
+    /** DEPT_DOWNSTREAM：纯任务驱动（NB-01），对订单及其需求行成立。 */
     private ScopeFragment downstream(Resource r, String q, ScopeValues v) {
-        if (r != Resource.ORDER) {
-            return ScopeFragment.alwaysFalse();
+        if (r == Resource.ORDER) {
+            return ScopeFragment.builder("EXISTS (SELECT 1 FROM department_task t WHERE t.order_id = " + q + ".id"
+                    + " AND t.dept_code = ? AND t.status IN ('PENDING','CONFIRMED','REJECTED'))"
+                    + " AND " + q + ".status IN ('DISPATCHED','READY','IN_PROGRESS','WS_SUBMITTED','WS_APPROVED',"
+                    + "'QUOTE_DONE','SO_DONE','INVOICE_ISSUED','AR_SENT','PARTIAL_PAID','CLOSED','TERMINATED','ON_HOLD')")
+                    .param("dept", v.deptCode())
+                    .ref(r.table(), "id").ref(r.table(), "status")
+                    .ref("department_task", "order_id").ref("department_task", "dept_code")
+                    .ref("department_task", "status")
+                    .build();
         }
-        return ScopeFragment.builder("EXISTS (SELECT 1 FROM department_task t WHERE t.order_id = " + q + ".id"
-                + " AND t.dept_code = ? AND t.status IN ('PENDING','CONFIRMED','REJECTED'))"
-                + " AND " + q + ".status IN ('DISPATCHED','READY','IN_PROGRESS','WS_SUBMITTED','WS_APPROVED',"
-                + "'QUOTE_DONE','SO_DONE','INVOICE_ISSUED','AR_SENT','PARTIAL_PAID','CLOSED','TERMINATED','ON_HOLD')")
-                .param("dept", v.deptCode())
-                .ref(r.table(), "id").ref(r.table(), "status")
-                .ref("department_task", "order_id").ref("department_task", "dept_code")
-                .ref("department_task", "status")
-                .build();
+        if (r == Resource.ORDER_REQUIREMENT) {
+            return ScopeFragment.builder("EXISTS (SELECT 1 FROM rental_order o JOIN department_task t"
+                    + " ON t.order_id = o.id WHERE o.id = " + q + ".order_id AND t.dept_code = ?"
+                    + " AND t.status IN ('PENDING','CONFIRMED','REJECTED')"
+                    + " AND o.status IN ('DISPATCHED','READY','IN_PROGRESS','WS_SUBMITTED','WS_APPROVED',"
+                    + "'QUOTE_DONE','SO_DONE','INVOICE_ISSUED','AR_SENT','PARTIAL_PAID','CLOSED','TERMINATED','ON_HOLD'))")
+                    .param("dept", v.deptCode())
+                    .ref(r.table(), "order_id").ref("rental_order", "id").ref("rental_order", "status")
+                    .ref("department_task", "order_id").ref("department_task", "dept_code")
+                    .ref("department_task", "status")
+                    .build();
+        }
+        return ScopeFragment.alwaysFalse();
     }
 
-    /** DEPT：本部门（dept_id / owner_dept_id 命中）。 */
+    /** DEPT：本部门（dept_id / owner_dept_id 命中，方案 §5.1）。 */
     private ScopeFragment dept(Resource r, String q, ScopeValues v) {
         switch (r) {
             case USER:
@@ -172,8 +201,26 @@ public final class ScopeFragmentFactory {
                 // 全局字典无部门列：对全部已登入用户可读（不涉及业务数据隔离）
                 return ScopeFragment.alwaysTrue();
             case ORDER:
-            case PAYMENT:
+                // 既有口径（M0/M1 已固化）：DEPT 仅按创建部门 dept_id 命中，owner_dept_id 不下沉到片段，
+                // 以免改变已验收的 M1 语义；Operation 的跨部门可见性通过 ALL 授权解决（见 V4 种子）。
                 return deptColumn(r, q, "dept_id", v);
+            case ORDER_REQUIREMENT:
+                return ScopeFragment.builder("EXISTS (SELECT 1 FROM rental_order o WHERE o.id = " + q + ".order_id"
+                        + " AND o.dept_id = ?)")
+                        .param("deptId", v.deptId())
+                        .ref(r.table(), "order_id").ref("rental_order", "id")
+                        .ref("rental_order", "dept_id")
+                        .build();
+            case PAYMENT:
+            case CUSTOMER:
+            case SITE:
+            case PUMP:
+            case OPERATOR:
+            case ASSIGNMENT:
+            case MAINTENANCE_ORDER:
+                return deptColumn(r, q, "dept_id", v);
+            case DEPARTMENT_TASK:
+                return deptColumn(r, q, "owner_dept_id", v);
             case WORKSHEET:
             case INVOICE:
             case QUOTATION:

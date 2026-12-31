@@ -55,6 +55,9 @@ mvn -B -ntp verify          # 編譯 + 單元測試 + 整合測試（嵌入式 P
 mvn -pl evr-app spring-boot:run
 ```
 
+> 本機 Maven 不在 `PATH` 時用絕對路徑（本輪實測環境為 `/opt/maven/bin/mvn`，JDK 11.0.33、Node 24 / npm 11）。
+> 若 Maven Central 連線被重置，可加 `-s` 指向鏡像 settings（勿把鏡像寫進倉庫）。
+
 環境變量（皆有開發默認值）：
 
 | 變量 | 默認 | 說明 |
@@ -67,7 +70,7 @@ mvn -pl evr-app spring-boot:run
 啟動後：
 - 健康檢查 `GET /healthz`、`GET /readyz`（含 DB 連通性）
 - OpenAPI `GET /v3/api-docs`、`/swagger-ui.html`
-- Flyway 自動執行 `V1`/`V2`，`StartupGuard` 會做 scope 登記自檢與 SchemaGuard 結構自檢，失敗即拒絕啟動
+- Flyway 自動執行 `V1`–`V4`，`StartupGuard` 會做 scope 登記自檢與 SchemaGuard 結構自檢，失敗即拒絕啟動
 
 ### 2.3 前端
 
@@ -110,6 +113,30 @@ npm run build
 | GET | `/api/v1/permissions/catalog` | `org:read` | 權限碼目錄（前端配置頁同源） |
 | GET | `/api/v1/dict-items?type=POSITION` | `org:read` | 崗位等字典 |
 
+### 3.1 M2 派工派車（方案 §4.2–§4.5，已落地）
+
+| 方法 | 路徑 | 權限碼 | 說明 |
+| --- | --- | --- | --- |
+| GET/POST/PATCH | `/api/v1/customers[/{id}]` | `customer:read/create/update` | 客戶建檔、`check-duplicate` 查重（同名/同電話提示不阻斷） |
+| GET/POST/PATCH | `/api/v1/sites[/{id}]` | `site:read/update` | 地盤檔案（指定型號、進場窗、占地/底盤上限、驗機要求） |
+| GET/POST/DELETE | `/api/v1/sites/{id}/blacklist[/{blacklistId}]` | `site:read` / `site:blacklist` | 機手黑名單（H-02） |
+| GET/POST/PATCH | `/api/v1/orders[/{id}]` | `order:read/create/update` | 訂單 + 多日/多車型需求行；`PATCH .../requirements/{rid}` 改期（T08） |
+| POST | `/api/v1/orders/{id}/confirm-call` | `order:confirm` | T06 電話確認 → `OP_CONFIRMED` |
+| POST | `/api/v1/orders/{id}/cancel` | `order:cancel` | T07 取消（釋放全部占用、作廢部門任務） |
+| GET | `/api/v1/orders/{id}/history` | `order:read` | 狀態遷移流水（append-only） |
+| GET | `/api/v1/dispatch/candidates?requirementId=` | `dispatch:read` | 泵車/機手候選，逐項返回 V-01～V-06、H-01～H-05 結果與缺口提示 |
+| POST/PATCH/DELETE | `/api/v1/dispatch/assignments[/{id}]` | `dispatch:assign` | 派工（時段占用 + 排他約束）、改派、取消；T09 全行派滿 → `ASSIGNED` |
+| POST | `/api/v1/dispatch/orders/{id}/approve` | `dispatch:approve` | T10 負責人審核 → `DISPATCHED`，生成四部門任務 |
+| POST | `/api/v1/dispatch/orders/{id}/reject` | `dispatch:approve` | T11 駁回 → `OP_CONFIRMED` 並釋放占用 |
+| POST/DELETE | `/api/v1/dispatch/assignments/{id}/hose-workers[/{operatorId}]` | `hose:assign` | 駁喉實派（X-07 按人數校驗） |
+| GET/POST/PATCH | `/api/v1/pumps[/{id}]`、`/api/v1/pumps/models` | `pump:read/update` | 泵車台賬（`admin_status` 為唯一可寫狀態位） |
+| POST | `/api/v1/pumps/{id}/status` | `pump:status` | 人工狀態（ACTIVE/DISABLED/MAINTENANCE_LOCK）+ 流水 |
+| GET | `/api/v1/pumps/{id}/calendar`、`/status-log` | `pump:read` | 泵車占用日曆與狀態流水 |
+| GET/POST/PATCH | `/api/v1/pumps/maintenance[/{id}]` | `pump:maintenance` | 維修工單（建單即鎖車 + MAINTENANCE 占用，完成釋放） |
+| GET/POST/PATCH | `/api/v1/operators[/{id}]`、`/{id}/licenses` | `operator:read/update` | 機手檔案與證件 |
+| GET/PATCH/POST | `/api/v1/department-tasks[/{id}]`、`/{id}/confirm|reject` | `task:read/update/approve` | 四部門任務；全數確認 → `READY`（T16），任一駁回 → `ASSIGNED`（T17） |
+| GET | `/api/v1/alerts/shortage` | `alert:read` | 泵車缺口（需求 vs 當日可用，冪等落庫，§3.12） |
+
 ## 4. 權限與數據隔離（方案 §5）
 
 ### 4.1 四道強制點
@@ -149,10 +176,16 @@ cd backend && mvn -B -ntp verify
 | INSERT 不被注入 | `DataScopeInterceptorTest#insertIsNeverRewritten` | PASS |
 | 未聲明路由 fail-closed | `PermissionInterceptorTest`、`ApiGuardAnnotationTest` | PASS |
 | 樂觀鎖 | `OrgAccessDbTest#adminCanUpdateUser`（重複 version → 409） | PASS |
+| **M2 硬約束** | `DispatchDbTest#hardConstraintsBlockIllegalAssignments` / `#narrowSiteRejectsOversizedPump`（H-01/H-02/H-03/H-05、V-01/V-03/V-04/V-05/V-06 全部給出對應錯誤碼；H-02 負責人覆蓋並留 `override_flags`）、`DispatchRulesTest` | PASS |
+| **M2 時段衝突** | `DispatchDbTest#overlappingSlotIsRejectedButAdjacentIsAllowed`（重疊 → 409 `BIZ_409_SLOT_CONFLICT`；相鄰不算重疊）、`OccupiedRangeTest`（跨零點/緩衝/左閉右開） | PASS |
+| **M2 狀態流轉** | `DispatchDbTest#rejectReleasesBookingsAndApproveGeneratesFourTasks` / `#departmentSignOffMovesOrderToReady` / `#departmentRejectSendsOrderBackToDispatch` / `#cancelReleasesEverythingAndBlocksFurtherDispatch`（T06/T07/T09/T10/T11/T16/T17）、`OrderFsmTest` | PASS |
+| **M2 會簽校驗** | `DispatchDbTest#departmentChecksEnforceTowingTimeAndHoseCount`（X-06 拖車時間、X-07 駁喉人數） | PASS |
+| **M2 缺口與重啟複核** | `DispatchDbTest#shortageAlertIsPersistedAndRestartGuardsStillPass`（缺口冪等落庫；在已有 M2 數據上重跑 `StartupGuard`/`SchemaGuard`，並斷言排他約束與派工觸發器仍在） | PASS |
 
 集成測試使用 **zonky embedded-postgres（PG16 二進制，Maven 依賴下載）**，因此 CI/本機都無需 Docker；生產與 CI 的目標版本仍是 PostgreSQL 16。
 
-本機實測（OpenJDK 11.0.33 / Maven 3.9.9）：`mvn -B -ntp verify` = **50 個用例全綠**（common 30 / infra 10 / app 10），前端 `lint` + `typecheck` + `build` 全通過。
+本機實測（OpenJDK 11.0.33 / Maven 3.9.9，`/opt/maven/bin/mvn`）：`mvn -B -ntp verify` = **77 個用例全綠**
+（common 30 / domain 17 / infra 10 / app 20），前端 `lint` + `typecheck` + `build` 全通過。
 
 ## 6. 已知限制與偏差
 
@@ -162,13 +195,18 @@ cd backend && mvn -B -ntp verify
 4. **`org:read` / `org:manage` 為 M1 新增權限碼**：方案 §5.2 未列組織碼，為實現「查自/管理」而補充，已納入 `PermissionCatalog` 服務端目錄。
 5. **崗位用字典表**（`dict_item.type='POSITION'`）承載，未單獨建 `position` 表（方案 §3.2 只給 `app_user.position` 文本列）。
 6. **SchemaGuard 只校驗「已登記語句」涉及的資源**：業務表未落庫前不校驗，避免 M0/M1 被未來表阻塞。
-7. **`operator` 表與 FK 待 M2**：`app_user.operator_id` 目前無外鍵，唯一性由部分唯一索引保證。
+7. **M2 已補 `operator` 表並為 `app_user.operator_id` 加 FK**；機手休假尚未單獨建 `operator_absence` 表（用 `operator.status=LEAVE` 承載，請假占車時段待 M3 補）。
 8. **`DeleteByIds` 等 MyBatis-Plus 注入方法**按命名空間聲明統一登記，避免自檢誤報。
 9. **前端未做 i18n**：文案為繁體中文（香港口徑），後續可接 vue-i18n。
+10. **M2 僅交付後端接口**：前端尚未接派工/泵車/機手頁面；`ApproveRequest` 的審核意見暫未落庫（`payload` 已預留）。
+11. **派工重派會遞增 `seq_no`**（`is_relay` 隨之為 true），同一需求行同一泵車的歷史派工保留在案；接力/多車排序語義待 M3 細化。
+12. **SAP / QuickBooks / WhatsApp 適配層未開始**：按計劃屬 M3/M4，本輪未引入外部依賴。
 
-## 7. 下一步（M2 起）
+## 7. 下一步（M3 起）
 
-按方案 §10：客戶/地盤/訂單接單與報價 → 派車與衝突校驗 → 施工單移動端 → 多部門審批流 → Invoice/收款。所有新 Mapper 只需加 `@DataScope`，`StartupGuard` 會強制校驗，SchemaGuard 清單隨遷移追加即可。
+M2（客戶/地盤/訂單需求行、泵車台賬、機手、派工派車與四部門會簽、缺口告警）已落地；下一輪按方案 §10 進入
+施工單移動端與多部門審批流 → 報價/Invoice/收款。新增 Mapper 只需加 `@DataScope`，`StartupGuard` 會強制校驗，
+SchemaGuard 清單隨遷移追加即可。
 
 ## 8. 離線交付包（bundle / 源碼 zip）
 
@@ -201,6 +239,6 @@ git push origin feature/m0-m1        # 或 git push origin main
 
 ```bash
 git clone exports/evr-m0-m1.bundle /tmp/evr-check && cd /tmp/evr-check && git log --oneline -3
-cd backend && mvn -B -ntp verify     # 50 個用例
+cd backend && mvn -B -ntp verify     # 77 個用例
 ```
 

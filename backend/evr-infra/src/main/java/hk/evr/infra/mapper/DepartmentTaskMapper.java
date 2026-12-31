@@ -1,0 +1,111 @@
+package hk.evr.infra.mapper;
+
+import hk.evr.common.rbac.PermCode;
+import hk.evr.common.scope.DataScope;
+import hk.evr.common.scope.NoDataScope;
+import hk.evr.common.scope.Resource;
+import hk.evr.infra.db.entity.DepartmentTaskRow;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+/** 部门任务（四部门会签，§4.5 / NC-07）。 */
+@Mapper
+@DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_READ)
+public interface DepartmentTaskMapper {
+
+    String TASK_VIEW = "SELECT t.*, o.order_no AS order_no FROM department_task t"
+            + " JOIN rental_order o ON o.id = t.order_id ";
+
+    /** NC-07：自然键幂等（订单级任务 assignment_id 为 NULL 时用哨兵冲突目标）。 */
+    @Insert("INSERT INTO department_task (id, order_id, assignment_id, dept_code, task_type, status,"
+            + " planned_at, payload, dept_id, owner_dept_id, created_by, updated_by)"
+            + " VALUES (#{id}, #{orderId}, #{assignmentId}, #{deptCode}, #{taskType}, 'PENDING',"
+            + " #{plannedAt}, CAST(#{payload} AS jsonb), #{deptId}, #{ownerDeptId}, #{createdBy}, #{updatedBy})"
+            + " ON CONFLICT (order_id, dept_code, task_type,"
+            + " COALESCE(assignment_id, '00000000-0000-0000-0000-000000000000'::uuid))"
+            + " DO UPDATE SET status = 'PENDING', planned_at = EXCLUDED.planned_at,"
+            + " payload = EXCLUDED.payload, reject_reason = NULL, confirmed_by = NULL, confirmed_at = NULL,"
+            + " updated_at = now(), version = department_task.version + 1")
+    int upsert(DepartmentTaskRow row);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_READ)
+    @Select(TASK_VIEW + "WHERE t.id = #{id}")
+    DepartmentTaskRow selectScopedById(@Param("id") UUID id);
+
+    @NoDataScope("ScopedRepository 判定 403/404")
+    @Select(TASK_VIEW + "WHERE t.id = #{id}")
+    DepartmentTaskRow selectRawById(@Param("id") UUID id);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_READ, alias = "t")
+    @Select("<script>" + TASK_VIEW + "WHERE 1 = 1"
+            + "<if test=\"deptCode != null and deptCode != ''\"> AND t.dept_code = #{deptCode}</if>"
+            + "<if test=\"status != null and status != ''\"> AND t.status = #{status}</if>"
+            + "<if test=\"orderId != null\"> AND t.order_id = #{orderId}</if>"
+            + "<if test=\"workDate != null\"> AND EXISTS (SELECT 1 FROM order_requirement r"
+            + "   WHERE r.order_id = t.order_id AND r.work_date = #{workDate})</if>"
+            + " ORDER BY t.created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<DepartmentTaskRow> search(@Param("deptCode") String deptCode, @Param("status") String status,
+                                   @Param("orderId") UUID orderId, @Param("workDate") LocalDate workDate,
+                                   @Param("limit") int limit, @Param("offset") int offset);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_READ, alias = "t")
+    @Select("<script>SELECT count(*) FROM department_task t WHERE 1 = 1"
+            + "<if test=\"deptCode != null and deptCode != ''\"> AND t.dept_code = #{deptCode}</if>"
+            + "<if test=\"status != null and status != ''\"> AND t.status = #{status}</if>"
+            + "<if test=\"orderId != null\"> AND t.order_id = #{orderId}</if>"
+            + "<if test=\"workDate != null\"> AND EXISTS (SELECT 1 FROM order_requirement r"
+            + "   WHERE r.order_id = t.order_id AND r.work_date = #{workDate})</if></script>")
+    long count(@Param("deptCode") String deptCode, @Param("status") String status,
+               @Param("orderId") UUID orderId, @Param("workDate") LocalDate workDate);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_READ)
+    @Select(TASK_VIEW + "WHERE t.order_id = #{orderId} ORDER BY t.dept_code, t.task_type")
+    List<DepartmentTaskRow> byOrder(@Param("orderId") UUID orderId);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_UPDATE)
+    @Update("UPDATE department_task SET planned_at = #{plannedAt}, payload = CAST(#{payload} AS jsonb),"
+            + " updated_at = now(), updated_by = #{actor}, version = version + 1"
+            + " WHERE id = #{id} AND status = 'PENDING' AND version = #{version}")
+    int updatePayload(@Param("id") UUID id, @Param("plannedAt") java.time.OffsetDateTime plannedAt,
+                      @Param("payload") String payload, @Param("actor") UUID actor,
+                      @Param("version") int version);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_APPROVE)
+    @Update("UPDATE department_task SET status = 'CONFIRMED', confirmed_by = #{actor}, confirmed_at = now(),"
+            + " updated_at = now(), updated_by = #{actor}, version = version + 1"
+            + " WHERE id = #{id} AND status = 'PENDING'")
+    int confirm(@Param("id") UUID id, @Param("actor") UUID actor);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_APPROVE)
+    @Update("UPDATE department_task SET status = 'REJECTED', reject_reason = #{reason}, confirmed_by = #{actor},"
+            + " confirmed_at = now(), updated_at = now(), updated_by = #{actor}, version = version + 1"
+            + " WHERE id = #{id} AND status = 'PENDING'")
+    int reject(@Param("id") UUID id, @Param("reason") String reason, @Param("actor") UUID actor);
+
+    /** T17：一部门驳回后其余待办作废，避免"僵尸会签"。 */
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_APPROVE)
+    @Update("UPDATE department_task SET status = 'VOIDED', updated_at = now(), updated_by = #{actor},"
+            + " version = version + 1 WHERE order_id = #{orderId} AND status = 'PENDING'")
+    int voidPendingByOrder(@Param("orderId") UUID orderId, @Param("actor") UUID actor);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.ORDER_CANCEL)
+    @Update("UPDATE department_task SET status = 'CANCELLED', updated_at = now(), updated_by = #{actor},"
+            + " version = version + 1 WHERE order_id = #{orderId} AND status IN ('PENDING', 'CONFIRMED')")
+    int cancelByOrder(@Param("orderId") UUID orderId, @Param("actor") UUID actor);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_READ)
+    @Select("SELECT count(*) FROM department_task WHERE order_id = #{orderId} AND status = 'PENDING'")
+    int countPending(@Param("orderId") UUID orderId);
+
+    @DataScope(resource = Resource.DEPARTMENT_TASK, perm = PermCode.TASK_READ)
+    @Select("SELECT count(*) FROM department_task WHERE order_id = #{orderId}"
+            + " AND status IN ('PENDING', 'REJECTED')")
+    int countUnsettled(@Param("orderId") UUID orderId);
+}

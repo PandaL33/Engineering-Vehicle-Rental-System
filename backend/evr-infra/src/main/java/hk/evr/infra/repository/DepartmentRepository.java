@@ -64,6 +64,11 @@ public class DepartmentRepository extends ScopedRepository<DepartmentRow, Depart
         return mapper.selectCount(new QueryWrapper<DepartmentRow>().eq("code", code)) > 0;
     }
 
+    /** 按部门编码取（派工路由 owner_dept_id / 部门任务 dept_id 用）。 */
+    public DepartmentRow findByCode(String code) {
+        return mapper.selectOne(new QueryWrapper<DepartmentRow>().eq("code", code).last("LIMIT 1"));
+    }
+
     public boolean hasActiveChildren(UUID id) {
         return mapper.countActiveChildren(id) > 0;
     }
